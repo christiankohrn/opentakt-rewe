@@ -15,12 +15,19 @@
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
-    "@types/react": "^19.0.0",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.0.0",
-    "@vitejs/plugin-react": "^4.3.4",
+    "@vitejs/plugin-react": "^6.3.0",
     "typescript": "^7.0.2",
-    "vite": "^6.0.3",
+    "vite": "^8.4.0",
     "vite-plugin-pwa": "^2.0.0"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.2",
+    "terser": "5.51.4",
+    "glob": "15.0.0",
+    "minimatch": "11.0.10",
+    "@babel/plugin-transform-runtime": "7.29.7"
   },
   "license": "AGPL-3.0-or-later",
   "description": "PWA für Opentakt Rewe"
