@@ -66,7 +66,7 @@ Prüfung: `curl -fsS https://rewe.firma.de/api/health`. Zeigt der Browser noch d
 ## Hinweise
 
 - SMTP, Beleg-Postfach (IMAP) und Azure-KI lassen sich in der UI unter Einstellungen eintragen; sie landen in `/etc/buchhaltung.env`.
-- Für das Postfach ein eigenes Postfach nur für Belege verwenden. Der Abruf importiert PDF- und Bild-Anhänge ungesehener Mails und markiert sie als gelesen (auf Wunsch sortiert er sie in den Erledigt-Ordner). Von Hand: `su buchhaltung -s /bin/sh -c "cd /opt/buchhaltung/backend && .venv/bin/python -m app.cli mailimport"`.
+- Für das Postfach ein eigenes Postfach nur für Belege verwenden. Der Abruf importiert PDF- und Bild-Anhänge aller Mails im Eingangsordner (gelesen und ungelesen) und markiert sie als gelesen (auf Wunsch sortiert er sie in den Erledigt-Ordner). Bereits verarbeitete Mails werden über das Protokoll übersprungen. Von Hand: `su buchhaltung -s /bin/sh -c "cd /opt/buchhaltung/backend && .venv/bin/python -m app.cli mailimport"`.
 - Die Legacy-Variable `BUCHHALTUNG_PASSWORD` wird nur noch als Rückfall für `ADMIN_PASSWORT` beim allerersten Start gelesen.
 - Logs: `journalctl -u buchhaltung.service`, Timer: `systemctl list-timers 'buchhaltung-*'`.
 - Update per Knopf: `buchhaltung-update.path` beobachtet `/var/lib/buchhaltung/update.request` und startet `buchhaltung-update.service`. Tut sich nach dem Klick nichts: `systemctl status buchhaltung-update.path`, Protokoll in `/var/lib/buchhaltung/update.log`.

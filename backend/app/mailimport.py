@@ -1,11 +1,11 @@
 """Automatischer Belegimport aus einem eigenen Postfach (IMAP).
 
-Das Postfach ist nur für Belege da: Der Abruf holt ungesehene Mails,
-importiert PDF- und Bild-Anhänge als Belege und markiert die Mails als
-gelesen (auf Wunsch sortiert er sie in einen Erledigt-Ordner).
-Anhanglose Mails festgelegter Absender werden als PDF aus dem Nachrichtentext übernommen.
-Datei-Duplikate erkennt der Import über die Prüfsumme, bereits
-verarbeitete Mails über das Protokoll.
+Das Postfach ist nur für Belege da: Der Abruf holt alle Mails aus dem
+Eingangsordner (gelesen und ungelesen), importiert PDF- und Bild-Anhänge
+als Belege und markiert die Mails als gelesen (auf Wunsch sortiert er sie
+in einen Erledigt-Ordner). Anhanglose Mails festgelegter Absender werden
+als PDF aus dem Nachrichtentext übernommen. Datei-Duplikate erkennt der
+Import über die Prüfsumme, bereits verarbeitete Mails über das Protokoll.
 """
 
 import imaplib
@@ -531,7 +531,7 @@ def abrufen(session: Session, einstellungen: dict | None = None, limit: int = _M
         if daten["erledigt"]:
             _ordner_sicherstellen(server, daten["erledigt"])
         verschoben: set[str] = set()
-        nummern = _ok(server.search(None, "UNSEEN")).split()
+        nummern = _ok(server.search(None, "ALL")).split()
         for roh_nummer in reversed(nummern[-max(limit, 1):]):
             nummer = roh_nummer.decode("ascii", "replace")
             try:
