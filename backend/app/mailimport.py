@@ -8,6 +8,7 @@ als PDF aus dem Nachrichtentext übernommen. Datei-Duplikate erkennt der
 Import über die Prüfsumme, bereits verarbeitete Mails über das Protokoll.
 """
 
+import fnmatch
 import imaplib
 import io
 import json
@@ -26,7 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.models import MailImport
+from app.models import Geschaeftspartner, MailImport
 
 _ANHANG_ENDUNGEN = {".pdf", ".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".bmp", ".heic", ".heif", ".csv", ".xml", ".txt"}
 _MAX_MAILS = 50
@@ -219,6 +220,42 @@ def postfach_testen(einstellungen: dict | None = None) -> dict:
             server.logout()
         except Exception:
             pass
+
+
+def anhang_muster_treffen(dateiname: str, muster: str) -> bool:
+    """True, wenn der Dateiname zu einem Ausschlussmuster passt.
+
+    Eine Zeile pro Muster. Mit ``*``/``?`` wie Dateimaske, sonst Teilstring.
+    Groß-/Kleinschreibung egal.
+    """
+    name = Path(dateiname or "").name.casefold()
+    if not name:
+        return False
+    for roh in (muster or "").replace("\r\n", "\n").splitlines():
+        zeile = roh.strip()
+        if not zeile:
+            continue
+        ziel = zeile.casefold()
+        if any(zeichen in ziel for zeichen in "*?["):
+            if fnmatch.fnmatchcase(name, ziel):
+                return True
+        elif ziel in name:
+            return True
+    return False
+
+
+def anhang_ignore_muster(session: Session) -> list[str]:
+    """Alle Partner-Ausschlussmuster (nicht leer) für den Mail-Import."""
+    gefunden: list[str] = []
+    for zeile in session.scalars(select(Geschaeftspartner.anhang_ignore)):
+        text = (zeile or "").strip()
+        if text:
+            gefunden.append(text)
+    return gefunden
+
+
+def anhang_ausgeschlossen(dateiname: str, muster_liste: list[str]) -> bool:
+    return any(anhang_muster_treffen(dateiname, muster) for muster in muster_liste)
 
 
 def anhaenge_aus_mail(nachricht: Message) -> list[tuple[str, bytes]]:
@@ -531,6 +568,7 @@ def abrufen(session: Session, einstellungen: dict | None = None, limit: int = _M
         if daten["erledigt"]:
             _ordner_sicherstellen(server, daten["erledigt"])
         verschoben: set[str] = set()
+        ignore_muster = anhang_ignore_muster(session)
         nummern = _ok(server.search(None, "ALL")).split()
         for roh_nummer in reversed(nummern[-max(limit, 1):]):
             nummer = roh_nummer.decode("ascii", "replace")
@@ -551,7 +589,11 @@ def abrufen(session: Session, einstellungen: dict | None = None, limit: int = _M
                     else:
                         server.store(nummer, "+FLAGS", "\\Seen")
                     continue
-                anhaenge = anhaenge_aus_mail(nachricht)
+                anhaenge = [
+                    (dateiname, inhalt)
+                    for dateiname, inhalt in anhaenge_aus_mail(nachricht)
+                    if not anhang_ausgeschlossen(dateiname, ignore_muster)
+                ]
                 if not anhaenge and absender_trifft(_absender(nachricht), daten.get("pdf_absender") or ""):
                     erzeugt = mail_pdf_anhang(nachricht)
                     if erzeugt is not None:

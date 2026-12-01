@@ -13,7 +13,7 @@ from app import ocr as ocr_modul
 from app.belege import importiere, ocr_nachholen
 from app.config import get_settings
 from app.db import Base
-from app.models import Beleg, MailImport
+from app.models import Beleg, Geschaeftspartner, MailImport
 
 OCR_TEXT = (
     "Muster GmbH\n"
@@ -350,6 +350,50 @@ def test_upload_api_token(session):
 def test_fehlermeldung_ohne_passwort():
     text = postfach._fehler_saeubern("Anmeldung mit geheim-123 fehlgeschlagen", "geheim-123")
     assert "geheim-123" not in text
+
+
+def test_anhang_muster_treffen_teilstring_und_glob():
+    assert postfach.anhang_muster_treffen("2026_11 IB.pdf", "IB.pdf")
+    assert postfach.anhang_muster_treffen("2026_11 OB.pdf", "* OB.pdf")
+    assert not postfach.anhang_muster_treffen("1430410.pdf", "IB.pdf\nOB.pdf")
+    assert postfach.anhang_muster_treffen("Rechnung_IB.pdf", "*_IB.pdf")
+    assert not postfach.anhang_muster_treffen("Rechnung.pdf", "*_IB.pdf")
+
+
+def _mail_mit_mehreren_anhaengen() -> bytes:
+    nachricht = EmailMessage()
+    nachricht["Subject"] = "Contactis Rechnung"
+    nachricht["From"] = "rechnung@contactis.example"
+    nachricht["To"] = "belege@firma.de"
+    nachricht["Message-ID"] = "<contactis@beispiel.de>"
+    nachricht.set_content("Mehrere Anhänge.")
+    pdf = _pdf_mit_text()
+    nachricht.add_attachment(pdf, maintype="application", subtype="pdf", filename="1430410.pdf")
+    nachricht.add_attachment(pdf + b"\x00", maintype="application", subtype="pdf", filename="2026_11 IB.pdf")
+    nachricht.add_attachment(pdf + b"\x01", maintype="application", subtype="pdf", filename="2026_11 OB.pdf")
+    return nachricht.as_bytes()
+
+
+def test_abrufen_ueberspringt_ignorierte_dateinamen(session, monkeypatch):
+    session.add(Geschaeftspartner(name="Contactis GmbH", anhang_ignore="IB.pdf\nOB.pdf"))
+    session.flush()
+    fake = _FakeImap([_mail_mit_mehreren_anhaengen()])
+    monkeypatch.setattr(postfach, "_verbindung", lambda einstellungen: fake)
+    ergebnis = postfach.abrufen(session, {
+        "host": "mail.beispiel.de",
+        "port": 993,
+        "benutzer": "belege",
+        "passwort": "geheim",
+        "tls": True,
+        "ordner": "INBOX",
+        "erledigt": "",
+        "quelle": "eingang",
+    })
+    assert ergebnis["dateien"] == 1
+    assert ergebnis["neu"] == 1
+    belege = list(session.scalars(select(Beleg)))
+    assert len(belege) == 1
+    assert belege[0].dateiname == "1430410.pdf"
 
 
 def _mail_ohne_anhang(absender: str, kennung: str, text: str = "Rechnung 4711\nGesamtbetrag 12,99 EUR", html: bool = False) -> bytes:

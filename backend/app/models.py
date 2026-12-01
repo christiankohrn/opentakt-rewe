@@ -178,6 +178,7 @@ class Geschaeftspartner(Base):
     datum_muster: Mapped[str] = mapped_column(Text, default="")
     nummer_muster: Mapped[str] = mapped_column(Text, default="")
     betrag_muster: Mapped[str] = mapped_column(Text, default="")
+    anhang_ignore: Mapped[str] = mapped_column(Text, default="")
 
 
 class Kategorie(Base):
