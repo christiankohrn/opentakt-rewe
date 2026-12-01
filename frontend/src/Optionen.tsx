@@ -66,6 +66,7 @@ type Partner = {
   datum_muster: string;
   nummer_muster: string;
   betrag_muster: string;
+  anhang_ignore: string;
 };
 
 type Reiter = "stammdaten" | "allgemein" | "verbindung" | "abrechnungen" | "partner" | "update" | "benutzer";
@@ -589,7 +590,7 @@ export function EinstellungenSeite({ onFehler, istAdmin, aktuell }: { onFehler: 
     if (partnerGeladen) return;
     try {
       const geladen = await api<Partner[]>("/api/geschaeftspartner");
-      setPartner(geladen);
+      setPartner(geladen.map((eintrag) => ({ ...eintrag, anhang_ignore: eintrag.anhang_ignore || "" })));
       setPartnerGeladen(true);
       setPartnerWahl(0);
       onFehler("");
@@ -1334,7 +1335,7 @@ export function EinstellungenSeite({ onFehler, istAdmin, aktuell }: { onFehler: 
                 type="button"
                 className="secondary"
                 onClick={() => {
-                  const neu = [...partner, { partner_id: 0, name: "Neuer Partner", ust_id: "", steuernummer: "", iban: "", datum_muster: "", nummer_muster: "", betrag_muster: "" }];
+                  const neu = [...partner, { partner_id: 0, name: "Neuer Partner", ust_id: "", steuernummer: "", iban: "", datum_muster: "", nummer_muster: "", betrag_muster: "", anhang_ignore: "" }];
                   setPartner(neu);
                   setPartnerWahl(neu.length - 1);
                 }}
@@ -1407,6 +1408,18 @@ export function EinstellungenSeite({ onFehler, istAdmin, aktuell }: { onFehler: 
                       <input value={aktiverPartner.betrag_muster} onChange={(event) => partnerAktualisieren(partnerWahl, "betrag_muster", event.target.value)} />
                     </label>
                   </div>
+                </fieldset>
+                <fieldset className="block" style={{ marginTop: "0.8rem" }}>
+                  <legend>Anhänge beim Postfach-Import ausschließen</legend>
+                  <p className="hinweis">Dateinamen (oder Teile davon), die nicht als Beleg übernommen werden. Eine Zeile pro Muster; <code>*</code> und <code>?</code> als Platzhalter.</p>
+                  <label>Ignorierte Dateinamen
+                    <textarea
+                      rows={4}
+                      value={aktiverPartner.anhang_ignore}
+                      placeholder={"IB.pdf\nOB.pdf"}
+                      onChange={(event) => partnerAktualisieren(partnerWahl, "anhang_ignore", event.target.value)}
+                    />
+                  </label>
                 </fieldset>
                 <div className="actions" style={{ marginTop: "0.8rem" }}>
                   <button

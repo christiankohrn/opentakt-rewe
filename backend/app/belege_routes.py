@@ -104,6 +104,7 @@ class PartnerIn(BaseModel):
     datum_muster: str = ""
     nummer_muster: str = ""
     betrag_muster: str = ""
+    anhang_ignore: str = ""
 
 
 def _konto(konto: str, session: Session) -> str:
@@ -536,6 +537,7 @@ def _partner_dict(zeile: Geschaeftspartner) -> dict:
         "datum_muster": zeile.datum_muster or "",
         "nummer_muster": zeile.nummer_muster or "",
         "betrag_muster": zeile.betrag_muster or "",
+        "anhang_ignore": zeile.anhang_ignore or "",
     }
 
 
@@ -587,6 +589,7 @@ def partner_setzen(body: list[PartnerIn], session: Session = Depends(get_db)) ->
         partner.datum_muster = eintrag.datum_muster.strip()
         partner.nummer_muster = eintrag.nummer_muster.strip()
         partner.betrag_muster = eintrag.betrag_muster.strip()
+        partner.anhang_ignore = eintrag.anhang_ignore.replace("\r\n", "\n").strip()
         behalten.add(partner.partner_id)
     for partner in list(session.scalars(select(Geschaeftspartner))):
         if partner.partner_id in behalten:
