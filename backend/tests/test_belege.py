@@ -282,6 +282,7 @@ def test_start_wendet_migrationen_an(tmp_path, monkeypatch):
         with engine.begin() as verbindung:
             verbindung.exec_driver_sql("ALTER TABLE rechnungen DROP COLUMN datev_gesendet")
             verbindung.exec_driver_sql("ALTER TABLE belege DROP COLUMN ocr_status")
+            verbindung.exec_driver_sql("ALTER TABLE geschaeftspartner DROP COLUMN anhang_ignore")
             verbindung.exec_driver_sql("ALTER TABLE kategorien DROP COLUMN weiterverarbeitung")
             verbindung.exec_driver_sql("ALTER TABLE kategorien DROP COLUMN iban")
             verbindung.exec_driver_sql("ALTER TABLE kategorien DROP COLUMN bic")
@@ -302,6 +303,8 @@ def test_start_wendet_migrationen_an(tmp_path, monkeypatch):
         assert "mail_importe" in tabellen
         beleg_spalten = {spalte["name"] for spalte in inspect(engine).get_columns("belege")}
         assert "ocr_status" in beleg_spalten
+        partner_spalten = {spalte["name"] for spalte in inspect(engine).get_columns("geschaeftspartner")}
+        assert "anhang_ignore" in partner_spalten
         assert "export_vorgaenge" in tabellen
         assert "benutzer" in tabellen
         assert {"mail_tokens", "backup_codes", "passkeys", "audit_ereignisse"} <= set(tabellen)
