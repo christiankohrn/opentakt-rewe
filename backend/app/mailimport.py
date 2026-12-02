@@ -29,7 +29,9 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.models import Geschaeftspartner, MailImport
 
-_ANHANG_ENDUNGEN = {".pdf", ".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".bmp", ".heic", ".heif", ".csv", ".xml", ".txt"}
+_ANHANG_ENDUNGEN = {".pdf", ".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".bmp", ".heic", ".heif", ".xml", ".txt"}
+# Outlook benennt eingebettete Signatur- und Layoutbilder so. Das sind keine Belege.
+_EINGEBETTETES_BILD = re.compile(r"^image\d+\.(png|jpe?g|gif|bmp|webp|tiff?)$", re.IGNORECASE)
 _MAX_MAILS = 50
 
 
@@ -258,6 +260,18 @@ def anhang_ausgeschlossen(dateiname: str, muster_liste: list[str]) -> bool:
     return any(anhang_muster_treffen(dateiname, muster) for muster in muster_liste)
 
 
+def _eingebettetes_bild(teil: Message, dateiname: str) -> bool:
+    if _EINGEBETTETES_BILD.match(Path(dateiname or "").name):
+        return True
+    if not (teil.get_content_type() or "").lower().startswith("image/"):
+        return False
+    disposition = (teil.get_content_disposition() or "").lower()
+    if disposition == "inline":
+        return True
+    # Content-ID heißt: das Bild hängt im Nachrichtentext, auch wenn es als Anhang markiert ist.
+    return bool(teil.get("Content-ID"))
+
+
 def anhaenge_aus_mail(nachricht: Message) -> list[tuple[str, bytes]]:
     gefunden: list[tuple[str, bytes]] = []
     gesehen: set[str] = set()
@@ -270,6 +284,8 @@ def anhaenge_aus_mail(nachricht: Message) -> list[tuple[str, bytes]]:
             continue
         dateiname = (teil.get_filename() or "").strip()
         typ = (teil.get_content_type() or "").lower()
+        if _eingebettetes_bild(teil, dateiname):
+            continue
         if not dateiname:
             if typ == "application/pdf":
                 zaehler += 1

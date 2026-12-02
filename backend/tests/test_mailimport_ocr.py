@@ -169,6 +169,29 @@ def test_ocr_nachholen(session, monkeypatch):
     assert beleg.betrag == Decimal("12.99")
 
 
+def test_eingebettete_mailbilder_werden_nicht_importiert():
+    nachricht = EmailMessage()
+    nachricht["Subject"] = "Rechnung mit Signatur"
+    nachricht["From"] = "rechnung@firma.de"
+    nachricht.set_content("Anbei die Rechnung.")
+    nachricht.add_related(b"logo", maintype="image", subtype="png", cid="logo", filename="logo.png")
+    nachricht.add_attachment(_pdf_mit_text(), maintype="application", subtype="pdf", filename="Invoice.pdf")
+    nachricht.add_attachment(b"\x89PNG", maintype="image", subtype="png", filename="image001.png")
+    nachricht.add_attachment(b"\xff\xd8", maintype="image", subtype="jpeg", filename="image004.jpg")
+    nachricht.add_attachment(b"\xff\xd8scan", maintype="image", subtype="jpeg", filename="IMG_1234.jpg")
+    namen = [name for name, _inhalt in postfach.anhaenge_aus_mail(nachricht)]
+    assert namen == ["Invoice.pdf", "IMG_1234.jpg"]
+
+
+def test_csv_anhang_wird_nicht_importiert():
+    nachricht = EmailMessage()
+    nachricht.set_content("Rechnung und Tabelle.")
+    nachricht.add_attachment(b"a;b\n1;2\n", maintype="text", subtype="csv", filename="1235387_invoice.csv")
+    nachricht.add_attachment(_pdf_mit_text(), maintype="application", subtype="pdf", filename="1235387_invoice.pdf")
+    namen = [name for name, _inhalt in postfach.anhaenge_aus_mail(nachricht)]
+    assert namen == ["1235387_invoice.pdf"]
+
+
 def test_mail_anhaenge_werden_erkannt():
     from email import message_from_bytes
 

@@ -1140,7 +1140,7 @@ export function EinstellungenSeite({ onFehler, istAdmin, aktuell }: { onFehler: 
                 <div>
                   <h2>Beleg-Postfach (IMAP)</h2>
                   <p className="hinweis">
-                    Ungesehene Mails werden automatisch alle 15 Minuten abgerufen. PDF- und Bild-Anhänge werden Belege. Mails ohne Anhang werden nur für die eingetragenen Absender als PDF übernommen.
+                    Ungesehene Mails werden automatisch alle 15 Minuten abgerufen. PDF- und Bild-Anhänge werden Belege. Eingebettete Bilder wie image001.png werden ausgelassen. Mails ohne Anhang werden nur für die eingetragenen Absender als PDF übernommen.
                   </p>
                 </div>
               </div>
