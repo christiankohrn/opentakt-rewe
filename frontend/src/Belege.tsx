@@ -65,6 +65,7 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
   const kategorien = useKategorien();
   const [liste, setListe] = useState<Beleg[]>([]);
   const [suche, setSuche] = useState("");
+  const [nichtZugeordnet, setNichtZugeordnet] = useState(false);
   const [konto, setKonto] = useState("");
   const [sortierung, setSortierung] = useState<Sortierung | null>(null);
   const [gewaehlt, setGewaehlt] = useState<number[]>([]);
@@ -172,6 +173,7 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
   }
 
   const gefiltert = liste.filter((beleg) => {
+    if (nichtZugeordnet && beleg.bewegung_id) return false;
     const text = `${beleg.dateiname} ${beleg.partner} ${beleg.rechnungsnummer || ""} ${beleg.betrag || ""} ${beleg.datum || ""}`.toLowerCase();
     return text.includes(suche.trim().toLowerCase());
   });
@@ -301,8 +303,12 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
       <div className="liste-werkzeug">
         <DateiImportKnopf onFehler={onFehler} className="button" title="Beleg oder Abrechnung importieren" />
         <div className="actions" style={{ margin: 0 }}>
-          {(suche.trim() || sortierung || konto) && (
-            <button type="button" className="secondary kompakt-knopf" onClick={() => { setSuche(""); setKonto(""); setSortierung(null); setAnker(-1); }}>
+          <label className="check">
+            <input type="checkbox" checked={nichtZugeordnet} onChange={(event) => setNichtZugeordnet(event.target.checked)} />
+            nicht zugeordnet
+          </label>
+          {(suche.trim() || sortierung || konto || nichtZugeordnet) && (
+            <button type="button" className="secondary kompakt-knopf" onClick={() => { setSuche(""); setKonto(""); setSortierung(null); setNichtZugeordnet(false); setAnker(-1); }}>
               Filter leeren
             </button>
           )}

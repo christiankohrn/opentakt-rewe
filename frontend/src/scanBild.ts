@@ -267,8 +267,18 @@ function istViereck(punkte: Punkt[]): boolean {
   return true;
 }
 
-/* Ecken sortieren: oben-links zuerst, dann im Uhrzeigersinn. */
+/* Ecken sortieren: oben-links zuerst, dann im Uhrzeigersinn.
+   Die oberste Ecke allein wäre bei einem langen Bon oft rechts und dreht die Seite. */
 export function eckenSortieren(punkte: Punkt[]): Viereck {
+  const summe = (p: Punkt) => p.x + p.y;
+  const unterschied = (p: Punkt) => p.x - p.y;
+  const obenLinks = punkte.reduce((a, b) => (summe(a) <= summe(b) ? a : b));
+  const untenRechts = punkte.reduce((a, b) => (summe(a) >= summe(b) ? a : b));
+  const obenRechts = punkte.reduce((a, b) => (unterschied(a) >= unterschied(b) ? a : b));
+  const untenLinks = punkte.reduce((a, b) => (unterschied(a) <= unterschied(b) ? a : b));
+  if (new Set([obenLinks, obenRechts, untenRechts, untenLinks]).size === 4) {
+    return [obenLinks, obenRechts, untenRechts, untenLinks];
+  }
   const mitte = {
     x: punkte.reduce((s, p) => s + p.x, 0) / punkte.length,
     y: punkte.reduce((s, p) => s + p.y, 0) / punkte.length,
@@ -504,7 +514,16 @@ export function perspektiveKorrigieren(bild: HTMLImageElement, ecken: Viereck, z
   const rechts = Math.hypot(br.x - tr.x, br.y - tr.y);
   const breiteMittel = Math.max(1, (oben + unten) / 2);
   const hoeheMittel = Math.max(1, (links + rechts) / 2);
-  const zielHoehe = Math.min(2400, Math.max(600, Math.round((zielBreite * hoeheMittel) / breiteMittel)));
+  /* Seitenverhältnis behalten. Nur die längere Kante begrenzen, sonst wird ein langer Bon gestaucht. */
+  const maxKante = 4200;
+  let breite = zielBreite;
+  let hoehe = Math.max(1, Math.round((breite * hoeheMittel) / breiteMittel));
+  const laengste = Math.max(breite, hoehe);
+  if (laengste > maxKante) {
+    const faktor = maxKante / laengste;
+    breite = Math.max(1, Math.round(breite * faktor));
+    hoehe = Math.max(1, Math.round(hoehe * faktor));
+  }
   const quelle = document.createElement("canvas");
   quelle.width = bild.naturalWidth;
   quelle.height = bild.naturalHeight;
@@ -514,22 +533,22 @@ export function perspektiveKorrigieren(bild: HTMLImageElement, ecken: Viereck, z
   const quellDaten = qctx.getImageData(0, 0, quelle.width, quelle.height);
   const ziel: Viereck = [
     { x: 0, y: 0 },
-    { x: zielBreite - 1, y: 0 },
-    { x: zielBreite - 1, y: zielHoehe - 1 },
-    { x: 0, y: zielHoehe - 1 },
+    { x: breite - 1, y: 0 },
+    { x: breite - 1, y: hoehe - 1 },
+    { x: 0, y: hoehe - 1 },
   ];
   const h = homographie(ziel, [tl, tr, br, bl]);
   const canvas = document.createElement("canvas");
-  canvas.width = zielBreite;
-  canvas.height = zielHoehe;
+  canvas.width = breite;
+  canvas.height = hoehe;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas steht nicht bereit.");
-  const ausgabe = ctx.createImageData(zielBreite, zielHoehe);
+  const ausgabe = ctx.createImageData(breite, hoehe);
   const qd = quellDaten.data;
   const qw = quelle.width;
   const qh = quelle.height;
-  for (let y = 0; y < zielHoehe; y++) {
-    for (let x = 0; x < zielBreite; x++) {
+  for (let y = 0; y < hoehe; y++) {
+    for (let x = 0; x < breite; x++) {
       const nenner = h[6] * x + h[7] * y + 1;
       const sx = (h[0] * x + h[1] * y + h[2]) / nenner;
       const sy = (h[3] * x + h[4] * y + h[5]) / nenner;
@@ -542,7 +561,7 @@ export function perspektiveKorrigieren(bild: HTMLImageElement, ecken: Viereck, z
         const cy = Math.min(qh - 1, Math.max(0, py));
         return qd[(cy * qw + cx) * 4 + kanal];
       };
-      const zi = (y * zielBreite + x) * 4;
+      const zi = (y * breite + x) * 4;
       for (let k = 0; k < 3; k++) {
         const obenWert = lesen(x0, y0, k) * (1 - fx) + lesen(x0 + 1, y0, k) * fx;
         const untenWert = lesen(x0, y0 + 1, k) * (1 - fx) + lesen(x0 + 1, y0 + 1, k) * fx;
