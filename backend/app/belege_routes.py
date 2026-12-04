@@ -31,6 +31,7 @@ from app.belege import (
     naechste_bewegung,
     vorige_bewegung,
     senden,
+    loese_belege,
     setze_belege,
     stand,
     zuordnen,
@@ -67,6 +68,10 @@ class BelegIn(BaseModel):
 class BelegeKontoIn(BaseModel):
     beleg_ids: list[int]
     quelle: str
+
+
+class BelegIdsIn(BaseModel):
+    beleg_ids: list[int]
 
 
 class EmailExportIn(BaseModel):
@@ -184,6 +189,15 @@ def belege_konto_setzen(body: BelegeKontoIn, session: Session = Depends(get_db))
             geaendert += 1
     session.flush()
     return {"geaendert": geaendert, "quelle": ziel}
+
+
+@router.post("/belege/verknuepfung-loesen")
+def belege_verknuepfung_loesen(body: BelegIdsIn, session: Session = Depends(get_db)) -> dict:
+    try:
+        anzahl = loese_belege(session, body.beleg_ids)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return {"geloest": anzahl}
 
 
 @router.get("/bewegungen")

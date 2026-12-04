@@ -125,6 +125,21 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
     };
   }, [menu]);
 
+  async function verknuepfungLoesen(ids: number[]) {
+    setMenu(null);
+    try {
+      const antwort = await api<{ geloest: number }>("/api/belege/verknuepfung-loesen", {
+        method: "POST",
+        body: JSON.stringify({ beleg_ids: ids }),
+      });
+      window.dispatchEvent(new Event("buchhaltung:belege-aktualisiert"));
+      setMeldung(antwort.geloest === 1 ? "Verknüpfung gelöst." : `${antwort.geloest} Verknüpfungen gelöst.`);
+      onFehler("");
+    } catch (exc) {
+      onFehler(exc instanceof ApiFehler ? exc.message : "Verknüpfung nicht gelöst.");
+    }
+  }
+
   async function kontoZuordnen(ids: number[], zielKonto: string) {
     setMenu(null);
     try {
@@ -277,6 +292,10 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
   const naechsteId = aktivIndex >= 0 && aktivIndex + 1 < sichtbar.length ? sichtbar[aktivIndex + 1].beleg_id : null;
   const hatDetail = Boolean(belegId && aktiv);
 
+  function verknuepfteIds(ids: number[]): number[] {
+    return ids.filter((id) => liste.some((beleg) => beleg.beleg_id === id && beleg.bewegung_id));
+  }
+
   const listePane = (
     <div className="spalte liste-spalte dicht">
       <div className="liste-werkzeug">
@@ -345,6 +364,14 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
       </div>
       {menu && (
         <div className="menu" style={{ left: menu.x, top: menu.y }} onClick={(event) => event.stopPropagation()}>
+          {verknuepfteIds(menu.ids).length > 0 && (
+            <>
+              <div className="menu-titel">Zuordnung</div>
+              <button type="button" onClick={() => void verknuepfungLoesen(verknuepfteIds(menu.ids))}>
+                {verknuepfteIds(menu.ids).length > 1 ? "Verknüpfungen lösen" : "Verknüpfung lösen"}
+              </button>
+            </>
+          )}
           <div className="menu-titel">
             DATEV-Versand ({menu.ids.length === 1 ? "1 Beleg" : `${menu.ids.length} Belege`})
           </div>

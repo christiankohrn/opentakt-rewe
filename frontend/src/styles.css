@@ -237,7 +237,7 @@ main { padding: 0; max-width: none; min-width: 0; height: 100vh; overflow: auto;
   word-break: break-word;
 }
 
-.menu { position: fixed; z-index: 50; background: var(--card); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 10px 28px rgba(0, 14, 30, 0.28); min-width: 13.5rem; overflow: hidden; }
+.menu { position: fixed; z-index: 50; background: var(--card); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 10px 28px rgba(0, 14, 30, 0.28); min-width: 13.5rem; max-width: 24rem; overflow: hidden; }
 .menu-titel { padding: 0.42rem 0.75rem; font-size: 0.76rem; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line); background: var(--th-bg); }
 .menu button { display: flex; justify-content: flex-start; width: 100%; text-align: left; background: var(--card); color: var(--ink); border-radius: 0; padding: 0.52rem 0.75rem; }
 .menu button:hover, .menu button.aktiv { background: var(--hover); filter: none; }
@@ -418,6 +418,10 @@ tr.zeile-leer { cursor: default; }
 /* Dezente Status-Kennzeichnung über ruhige Zeilenhintergründe ohne Randstreifen in Spalte 1 */
 tr.entwurf { background: var(--row-draft); }
 tr.offen { background: var(--row-open); }
+tr.fremd,
+tbody tr.click.fremd:hover { background: var(--warn-bg); }
+tr.fremd.markiert,
+tbody tr.click.fremd.markiert:hover { background: var(--row-selected); }
 tr.ueberfaellig, tr.ohne { background: var(--row-overdue); }
 tr.archiv { color: var(--muted); }
 tr.markiert { background: var(--row-selected); }

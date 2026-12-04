@@ -57,7 +57,7 @@ export function DatenListe<T>({
   onSort?: (spalte: string) => void;
   onZeile: (event: MouseEvent<HTMLTableRowElement>, index: number) => void;
   onDoppel?: (index: number) => void;
-  onKontext?: (event: MouseEvent<HTMLTableRowElement>, index: number) => void;
+  onKontext?: (event: MouseEvent<HTMLTableRowElement>, index: number) => void | false;
   vorn?: (zeile: T) => ReactNode;
   klasse?: (zeile: T) => string;
   leerText?: string;
@@ -108,7 +108,10 @@ export function DatenListe<T>({
                 onMouseDown={(event) => { if (event.shiftKey) event.preventDefault(); }}
                 onClick={(event) => onZeile(event, index)}
                 onDoubleClick={() => onDoppel?.(index)}
-                onContextMenu={(event) => { if (!onKontext) return; event.preventDefault(); onKontext(event, index); }}
+                onContextMenu={(event) => {
+                  if (!onKontext || onKontext(event, index) === false) return;
+                  event.preventDefault();
+                }}
               >
                 {vorn && <td className="zelle-vorn">{vorn(zeile)}</td>}
                 {spalten.map((spalte) => {
