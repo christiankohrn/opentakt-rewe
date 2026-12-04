@@ -191,54 +191,90 @@ def _markiere_rechnung_bezahlt_fuer_beleg(session: Session, beleg: Beleg, bewegu
         setze_zahlung(rechnung, rechnung.brutto, bewegung.datum)
 
 
+def _rechnung_beleg_werte(rechnung: Rechnung) -> dict:
+    nr = (rechnung.rechnungs_nr or "").strip()
+    name = " ".join(teil.strip() for teil in (rechnung.name1, rechnung.name2) if (teil or "").strip())
+    return {
+        "rechnungsnummer": nr,
+        "dateiname": f"Rechnung_{nr}.pdf",
+        "betrag": Decimal(rechnung.brutto or 0).quantize(Decimal("0.01")),
+        "datum": rechnung.datum,
+        "partner": name,
+        "text_auszug": f"Ausgangsrechnung {nr} {name} {rechnung.leistungszeitraum or ''}".strip(),
+    }
+
+
+def _synthetisch_je_rechnung(session: Session) -> dict[int, list[Beleg]]:
+    gruppen: dict[int, list[Beleg]] = defaultdict(list)
+    for beleg in session.scalars(select(Beleg).where(Beleg.datei.like("rechnung:%"))):
+        roh = (beleg.datei or "").split(":", 1)[-1]
+        if roh.isdigit():
+            gruppen[int(roh)].append(beleg)
+    return gruppen
+
+
 def ausgangsrechnungen_abgleichen(session: Session) -> int:
-    """Legt für erstellte Ausgangsrechnungen aus der Datenbank Beleg-Einträge an, damit Geldeingänge zugeordnet werden können."""
+    """Legt für Ausgangsrechnungen Belege an und zieht Nummer, Betrag und Datum nach.
+
+    Ein Beleg bleibt an seiner Rechnung hängen. Wechselt die Rechnungsnummer,
+    darf der alte Beleg die Nummer nicht weiter blockieren.
+    """
     rechnungen = list(session.scalars(
         select(Rechnung).where(Rechnung.rechnungs_nr.is_not(None), Rechnung.rechnungs_nr != "")
     ))
     if not rechnungen:
         return 0
-    vorhanden_nr: set[str] = set()
-    vorhanden_sha: set[str] = set()
-    for nr, sha, art_beleg in session.execute(select(Beleg.rechnungsnummer, Beleg.sha256, Beleg.art)):
-        if nr and art_beleg != "abrechnung":
-            vorhanden_nr.add(nr.strip())
-        if sha:
-            vorhanden_sha.add(sha)
-    angelegt = 0
+    synthetisch = _synthetisch_je_rechnung(session)
+    belegt = _belegt(session)
+    fremde_nummern = {
+        (beleg.rechnungsnummer or "").strip()
+        for beleg in session.scalars(select(Beleg).where(Beleg.art != "abrechnung"))
+        if not (beleg.datei or "").startswith("rechnung:") and (beleg.rechnungsnummer or "").strip()
+    }
+    vorhandene_sha = set(session.scalars(select(Beleg.sha256)))
+    geaendert = 0
     for rechnung in rechnungen:
-        nr = (rechnung.rechnungs_nr or "").strip()
-        if not nr or nr in vorhanden_nr:
+        werte = _rechnung_beleg_werte(rechnung)
+        nr = werte["rechnungsnummer"]
+        if not nr:
             continue
-        sha = hashlib.sha256(f"ausgangsrechnung:{rechnung.rechnungs_id}:{nr}".encode("utf-8")).hexdigest()
-        if sha in vorhanden_sha:
+        vorhandene = synthetisch.get(rechnung.rechnungs_id, [])
+        verknuepfte = [beleg for beleg in vorhandene if beleg.beleg_id in belegt]
+        keeper = verknuepfte[0] if verknuepfte else (vorhandene[0] if vorhandene else None)
+        for extra in vorhandene:
+            if extra is keeper or extra.beleg_id in belegt:
+                continue
+            session.delete(extra)
+            geaendert += 1
+        if keeper is None:
+            if nr in fremde_nummern:
+                continue
+            sha = hashlib.sha256(f"ausgangsrechnung:{rechnung.rechnungs_id}:{nr}".encode("utf-8")).hexdigest()
+            if sha in vorhandene_sha:
+                continue
+            keeper = Beleg(
+                sha256=sha,
+                art="ausgang",
+                quelle="ausgang",
+                betrag_herkunft="sicher",
+                datum_herkunft="sicher",
+                partner_herkunft="sicher",
+                pruefung="",
+                datei=f"rechnung:{rechnung.rechnungs_id}",
+                erstellt=datetime.now(),
+                **werte,
+            )
+            session.add(keeper)
+            vorhandene_sha.add(sha)
+            geaendert += 1
             continue
-        name = " ".join(p.strip() for p in (rechnung.name1, rechnung.name2) if (p or "").strip())
-        brutto = Decimal(rechnung.brutto or 0).quantize(Decimal("0.01"))
-        beleg = Beleg(
-            sha256=sha,
-            dateiname=f"Rechnung_{nr}.pdf",
-            art="ausgang",
-            quelle="ausgang",
-            betrag=brutto,
-            datum=rechnung.datum,
-            partner=name,
-            rechnungsnummer=nr,
-            betrag_herkunft="sicher",
-            datum_herkunft="sicher",
-            partner_herkunft="sicher",
-            text_auszug=f"Ausgangsrechnung {nr} {name} {rechnung.leistungszeitraum or ''}".strip(),
-            pruefung="",
-            datei=f"rechnung:{rechnung.rechnungs_id}",
-            erstellt=datetime.now(),
-        )
-        session.add(beleg)
-        vorhanden_nr.add(nr)
-        vorhanden_sha.add(sha)
-        angelegt += 1
-    if angelegt:
+        if any(getattr(keeper, feld) != werte[feld] for feld in ("rechnungsnummer", "betrag", "datum")):
+            for feld, wert in werte.items():
+                setattr(keeper, feld, wert)
+            geaendert += 1
+    if geaendert:
         session.flush()
-    return angelegt
+    return geaendert
 
 
 def _markiere_zugeordnete_rechnungen_bezahlt(session: Session) -> int:
