@@ -3,8 +3,8 @@
 Das Postfach ist nur für Belege da: Der Abruf holt alle Mails aus dem
 Eingangsordner (gelesen und ungelesen), importiert PDF- und Bild-Anhänge
 als Belege und markiert die Mails als gelesen (auf Wunsch sortiert er sie
-in einen Erledigt-Ordner). Anhanglose Mails festgelegter Absender werden
-als PDF aus dem Nachrichtentext übernommen. Datei-Duplikate erkennt der
+in einen Erledigt-Ordner). Anhanglose Mails festgelegter Absender werden als PDF übernommen,
+HTML-Mails so, wie sie im Mailprogramm aussehen. Datei-Duplikate erkennt der
 Import über die Prüfsumme, bereits verarbeitete Mails über das Protokoll.
 """
 
@@ -14,6 +14,9 @@ import io
 import json
 import os
 import re
+import shutil
+import subprocess
+import tempfile
 from datetime import datetime
 from email import message_from_bytes
 from email.header import decode_header, make_header
@@ -423,6 +426,222 @@ def _latin(text: str) -> str:
     return (text or "").encode("latin-1", "replace").decode("latin-1")
 
 
+def _html_aus_mail(nachricht: Message) -> str:
+    teile = [
+        _teiltext(teil)
+        for teil in _nachricht_walk(nachricht)
+        if not teil.is_multipart() and (teil.get_content_type() or "").lower() == "text/html"
+    ]
+    return "\n".join(teil for teil in teile if teil.strip())
+
+
+def _anzeige_mass(tag: str, name: str) -> int | None:
+    attr = re.search(rf"""{name}\s*=\s*['"]?\s*(\d+)""", tag, re.I)
+    if attr:
+        return int(attr.group(1))
+    stil = re.search(rf"""{name}\s*:\s*(\d+)\s*px""", tag, re.I)
+    if stil:
+        return int(stil.group(1))
+    return None
+
+
+def _ist_zaehlpixel(tag: str, adresse: str) -> bool:
+    if not adresse or adresse.startswith(("cid:", "data:")):
+        return True
+    klein = adresse.casefold()
+    if "sendgrid" in klein or "/wf/open" in klein:
+        return True
+    for name in ("width", "height"):
+        mass = _anzeige_mass(tag, name)
+        if mass is not None and mass <= 2:
+            return True
+    return False
+
+
+def _bild_holen(url: str) -> bytes | None:
+    if not url.lower().startswith(("http://", "https://")):
+        return None
+    try:
+        import httpx
+
+        antwort = httpx.get(url, timeout=8, follow_redirects=True)
+        antwort.raise_for_status()
+        daten = antwort.content
+    except Exception:
+        return None
+    if not daten or len(daten) > 2_000_000:
+        return None
+    return daten
+
+
+def _bild_anpassen(daten: bytes, breite: int | None, hoehe: int | None) -> bytes:
+    """Auf die Anzeigegröße bringen. Sonst landet ein Logo in Originalauflösung auf der Seite."""
+    from PIL import Image
+
+    bild = Image.open(io.BytesIO(daten)).convert("RGBA")
+    max_b = min(breite or bild.width, 800)
+    max_h = min(hoehe or bild.height, 1000)
+    if max_b < 3 or max_h < 3:
+        max_b, max_h = min(bild.width, 640), min(bild.height, 800)
+    if bild.width > max_b or bild.height > max_h:
+        bild.thumbnail((max(1, max_b), max(1, max_h)), Image.Resampling.LANCZOS)
+    puff = io.BytesIO()
+    bild.save(puff, format="PNG")
+    return puff.getvalue()
+
+
+def _html_aufbereiten(html: str, bild_holen) -> tuple[str, object]:
+    import pymupdf
+
+    archiv = pymupdf.Archive()
+    zaehler = 0
+
+    def ersetz(treffer: re.Match) -> str:
+        nonlocal zaehler
+        tag = treffer.group(0)
+        src = re.search(r"""src\s*=\s*(['"])(.*?)\1""", tag, re.I)
+        if not src:
+            return ""
+        adresse = src.group(2).strip()
+        if _ist_zaehlpixel(tag, adresse) or not adresse.lower().startswith("http"):
+            return ""
+        roh = bild_holen(adresse)
+        if not roh:
+            return ""
+        try:
+            png = _bild_anpassen(roh, _anzeige_mass(tag, "width"), _anzeige_mass(tag, "height"))
+        except Exception:
+            return ""
+        name = f"mailbild-{zaehler}.png"
+        zaehler += 1
+        archiv.add(png, name)
+        return tag[: src.start(2)] + name + tag[src.end(2) :]
+
+    html = re.sub(r"<!--\[if.*?endif\]-->", "", html, flags=re.I | re.S)
+    html = re.sub(r"<img\b[^>]*>", ersetz, html, flags=re.I)
+
+    def stil(treffer: re.Match) -> str:
+        inhalt = treffer.group(2)
+        if not re.search(r"[A-Za-z-]+\s*:", inhalt):
+            return ""
+        inhalt = re.sub(r",(\s*[A-Za-z-]+\s*:)", r";\1", inhalt)
+        return f" style={treffer.group(1)}{inhalt}{treffer.group(1)}"
+
+    html = re.sub(r"""\sstyle\s*=\s*(['"])(.*?)\1""", stil, html, flags=re.I | re.S)
+    return html, archiv
+
+
+def _pdf_text(inhalt: bytes) -> str:
+    import pymupdf
+
+    doc = pymupdf.open(stream=inhalt, filetype="pdf")
+    return "\n".join(seite.get_text("text") for seite in doc)
+
+
+def _browser() -> str | None:
+    return shutil.which("chromium") or shutil.which("chromium-browser") or shutil.which("google-chrome")
+
+
+def _zaehlpixel_entfernen(html: str) -> str:
+    def weg(treffer: re.Match) -> str:
+        tag = treffer.group(0)
+        src = re.search(r"""src\s*=\s*(['"])(.*?)\1""", tag, re.I)
+        adresse = src.group(2).strip() if src else ""
+        if _ist_zaehlpixel(tag, adresse):
+            return ""
+        return tag
+
+    return re.sub(r"<img\b[^>]*>", weg, html, flags=re.I)
+
+
+def _html_mit_browser(html: str) -> bytes:
+    """Die Mail so drucken, wie ein Mailprogramm das HTML zeigt."""
+    browser = _browser()
+    if not browser:
+        raise RuntimeError("Kein Programm zum Darstellen der Mail.")
+    html = _zaehlpixel_entfernen(html)
+    html = re.sub(
+        r"</head>",
+        "<style>* { -webkit-print-color-adjust: exact; print-color-adjust: exact; }</style></head>",
+        html,
+        count=1,
+        flags=re.I,
+    )
+    verzeichnis = Path(tempfile.mkdtemp(prefix="mailpdf-"))
+    try:
+        quelle = verzeichnis / "mail.html"
+        ziel = verzeichnis / "mail.pdf"
+        quelle.write_text(html, encoding="utf-8")
+        umgebung = os.environ.copy()
+        umgebung["HOME"] = str(verzeichnis)
+        lauf = subprocess.run(
+            [
+                browser,
+                "--headless",
+                "--disable-gpu",
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+                f"--user-data-dir={verzeichnis / 'profil'}",
+                "--no-pdf-header-footer",
+                f"--print-to-pdf={ziel}",
+                quelle.as_uri(),
+            ],
+            capture_output=True,
+            timeout=45,
+            env=umgebung,
+        )
+        if lauf.returncode != 0 or not ziel.is_file() or ziel.stat().st_size < 500:
+            raise RuntimeError("Die Mail ließ sich nicht darstellen.")
+        inhalt = ziel.read_bytes()
+    finally:
+        shutil.rmtree(verzeichnis, ignore_errors=True)
+    if len(_pdf_text(inhalt).strip()) < 20:
+        raise ValueError("Die Mail ließ sich nicht als Seite darstellen.")
+    return inhalt
+
+
+def _html_als_pdf_einfach(html: str, bild_holen) -> bytes:
+    import pymupdf
+
+    bereinigt, archiv = _html_aufbereiten(html, bild_holen or _bild_holen)
+    mediabox = pymupdf.paper_rect("a4")
+    where = mediabox + (36, 36, -36, -36)
+    story = pymupdf.Story(
+        html=bereinigt,
+        user_css="body { font-family: 'DejaVu Sans', sans-serif; color: #111; } img { max-width: 100%; height: auto; }",
+        archive=archiv,
+    )
+    fd, pfad = tempfile.mkstemp(suffix=".pdf")
+    os.close(fd)
+    try:
+        writer = pymupdf.DocumentWriter(pfad)
+        more = 1
+        seiten = 0
+        while more and seiten < 6:
+            device = writer.begin_page(mediabox)
+            more, _filled = story.place(where)
+            story.draw(device)
+            writer.end_page()
+            seiten += 1
+        writer.close()
+        doc = pymupdf.open(pfad)
+        while doc.page_count > 1 and not doc[-1].get_text("text").strip():
+            doc.delete_page(-1)
+        inhalt = doc.tobytes()
+    finally:
+        Path(pfad).unlink(missing_ok=True)
+    if len(_pdf_text(inhalt).strip()) < 20:
+        raise ValueError("Die Mail ließ sich nicht als Seite darstellen.")
+    return inhalt
+
+
+def html_als_pdf(html: str, bild_holen=None) -> bytes:
+    """Mail-HTML so als PDF setzen, wie es ein Mailprogramm anzeigt, inklusive Bilder."""
+    if bild_holen is None and _browser():
+        return _html_mit_browser(html)
+    return _html_als_pdf_einfach(html, bild_holen or _bild_holen)
+
+
 def mail_als_pdf(absender: str, datum: str, betreff: str, text: str) -> bytes:
     from reportlab.lib.pagesizes import A4
     from reportlab.pdfbase import pdfmetrics
@@ -463,12 +682,19 @@ def mail_als_pdf(absender: str, datum: str, betreff: str, text: str) -> bytes:
 
 
 def mail_pdf_anhang(nachricht: Message) -> tuple[str, bytes] | None:
+    betreff = _kopf(nachricht, "Subject") or "Mail"
+    name = _pdf_name(betreff)
+    html = _html_aus_mail(nachricht).strip()
+    if html:
+        try:
+            return name, html_als_pdf(html)
+        except Exception:
+            pass
     text = nachrichtentext(nachricht).strip()
     if not text:
         return None
-    betreff = _kopf(nachricht, "Subject") or "Mail"
     datum = _kopf(nachricht, "Date")
-    return _pdf_name(betreff), mail_als_pdf(_absender(nachricht), datum, betreff, text)
+    return name, mail_als_pdf(_absender(nachricht), datum, betreff, text)
 
 
 def _art_und_quelle(session: Session, dateiname: str, inhalt: bytes, reserve_quelle: str) -> tuple[str, str]:

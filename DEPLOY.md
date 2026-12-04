@@ -21,6 +21,7 @@ Das Skript richtet ein:
 - `buchhaltung-backup.timer` (`pg_dump` nach `/var/backups/buchhaltung`, 14 Tage aufgehoben)
 - `buchhaltung-mailimport.timer` (Postfach-Abruf alle 5 Minuten; ruht ohne `IMAP_HOST`)
 - Texterkennung (`tesseract-ocr` mit deutschen und englischen Daten) für Belege ohne Textteil
+- Darstellung anhangloser HTML-Mails (`chromium`) als PDF, wie im Mailprogramm
 - nginx-Site für `DOMAIN`
 
 Zertifikate holt das Skript **nicht**. Die Site wird nur verlinkt, wenn
