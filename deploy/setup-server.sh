@@ -38,7 +38,8 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y postgresql postgresql-contrib python3-venv rsync nginx \
   fonts-dejavu-core fonts-liberation curl ca-certificates gnupg \
-  tesseract-ocr tesseract-ocr-deu tesseract-ocr-eng
+  tesseract-ocr tesseract-ocr-deu tesseract-ocr-eng \
+  chromium
 
 if ! command -v node >/dev/null 2>&1; then
   echo "== Node.js 22 =="

@@ -308,6 +308,90 @@ function douglasPeuckerGeschlossen(huelle: Punkt[], epsilon: number): Punkt[] {
   return teilA.concat(teilB.slice(1, -1));
 }
 
+function punktAmBildrand(p: Punkt, breite: number, hoehe: number): boolean {
+  const rand = Math.max(2, Math.round(Math.max(breite, hoehe) * 0.015));
+  return p.x <= rand || p.y <= rand || p.x >= breite - 1 - rand || p.y >= hoehe - 1 - rand;
+}
+
+function linienSchnitt(a: Punkt, ar: Punkt, b: Punkt, br: Punkt): Punkt | null {
+  const nenner = ar.x * br.y - ar.y * br.x;
+  if (Math.abs(nenner) < 1e-3) return null;
+  const t = ((b.x - a.x) * br.y - (b.y - a.y) * br.x) / nenner;
+  return { x: a.x + ar.x * t, y: a.y + ar.y * t };
+}
+
+/* Richtung der Papierkante, die von einem guten Eckpunkt zur verrutschten Ecke läuft. */
+function kantenrichtung(
+  binaer: Uint8Array,
+  breite: number,
+  hoehe: number,
+  ursprung: Punkt,
+  ziel: Punkt,
+  bekannteSeite: Punkt,
+): Punkt | null {
+  const seitenLaenge = Math.hypot(bekannteSeite.x, bekannteSeite.y) || 1;
+  const sx = bekannteSeite.x / seitenLaenge;
+  const sy = bekannteSeite.y / seitenLaenge;
+  const radius = Math.max(16, seitenLaenge * 0.4);
+  const kandidaten: Punkt[] = [];
+  const x0 = Math.max(1, Math.floor(ursprung.x - radius));
+  const x1 = Math.min(breite - 2, Math.ceil(ursprung.x + radius));
+  const y0 = Math.max(1, Math.floor(ursprung.y - radius));
+  const y1 = Math.min(hoehe - 2, Math.ceil(ursprung.y + radius));
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      if (!binaer[y * breite + x]) continue;
+      const vx = x - ursprung.x;
+      const vy = y - ursprung.y;
+      if (vx * vx + vy * vy > radius * radius || vx * vx + vy * vy < 36) continue;
+      if (vx * (ziel.x - ursprung.x) + vy * (ziel.y - ursprung.y) <= 0) continue;
+      const entlang = vx * sx + vy * sy;
+      const seitlich = Math.abs(vx * sy - vy * sx);
+      if (entlang > 4 && seitlich < Math.max(4, seitenLaenge * 0.035)) continue;
+      const links = binaer[y * breite + x - 1];
+      const rechtsPx = binaer[y * breite + x + 1];
+      const oben = binaer[(y - 1) * breite + x];
+      const unten = binaer[(y + 1) * breite + x];
+      if (links && rechtsPx && oben && unten) continue;
+      kandidaten.push({ x, y });
+    }
+  }
+  if (kandidaten.length < 6) return null;
+  kandidaten.sort((a, b) => Math.hypot(b.x - ursprung.x, b.y - ursprung.y) - Math.hypot(a.x - ursprung.x, a.y - ursprung.y));
+  const spitze = kandidaten.slice(0, Math.max(3, Math.floor(kandidaten.length * 0.2)));
+  const mx = spitze.reduce((s, p) => s + p.x, 0) / spitze.length;
+  const my = spitze.reduce((s, p) => s + p.y, 0) / spitze.length;
+  return { x: mx - ursprung.x, y: my - ursprung.y };
+}
+
+/* Eine helle Fläche, die bis in eine Bildecke ausläuft, zieht sonst genau diese Ecke dorthin. */
+function randeckenLoesen(ecken: Viereck, binaer: Uint8Array, breite: number, hoehe: number): Viereck {
+  const neu = ecken.slice() as Viereck;
+  for (let i = 0; i < 4; i++) {
+    if (!punktAmBildrand(neu[i], breite, hoehe)) continue;
+    const links = neu[(i + 3) % 4];
+    const rechts = neu[(i + 1) % 4];
+    const gegenueber = neu[(i + 2) % 4];
+    if (punktAmBildrand(links, breite, hoehe) || punktAmBildrand(rechts, breite, hoehe)) continue;
+    const seiteLinks = { x: gegenueber.x - links.x, y: gegenueber.y - links.y };
+    const seiteRechts = { x: gegenueber.x - rechts.x, y: gegenueber.y - rechts.y };
+    const richtungLinks = kantenrichtung(binaer, breite, hoehe, links, neu[i], seiteLinks);
+    const richtungRechts = kantenrichtung(binaer, breite, hoehe, rechts, neu[i], seiteRechts);
+    const geschnitten = richtungLinks && richtungRechts ? linienSchnitt(links, richtungLinks, rechts, richtungRechts) : null;
+    const parallelogramm = {
+      x: links.x + rechts.x - gegenueber.x,
+      y: links.y + rechts.y - gegenueber.y,
+    };
+    const seite = (Math.hypot(seiteLinks.x, seiteLinks.y) + Math.hypot(seiteRechts.x, seiteRechts.y)) / 2;
+    const abweichung = geschnitten ? Math.hypot(geschnitten.x - parallelogramm.x, geschnitten.y - parallelogramm.y) : Infinity;
+    const treffer = geschnitten && abweichung > seite * 0.15 ? geschnitten : parallelogramm;
+    if (treffer.x < 1 || treffer.y < 1 || treffer.x > breite - 2 || treffer.y > hoehe - 2) continue;
+    if (punktAmBildrand(treffer, breite, hoehe)) continue;
+    neu[i] = treffer;
+  }
+  return eckenSortieren(neu);
+}
+
 function viereckAusBinaer(binaer: Uint8Array, breite: number, hoehe: number): Viereck | null {
   const flaechePx = groessteFlaeche(binaer, breite, hoehe);
   const bildFlaeche = (breite * hoehe) / 4;
@@ -317,7 +401,9 @@ function viereckAusBinaer(binaer: Uint8Array, breite: number, hoehe: number): Vi
   const u = umfang(huelle);
   for (const anteil of [0.005, 0.01, 0.02, 0.03, 0.05, 0.08]) {
     const ecken = douglasPeuckerGeschlossen(huelle, u * anteil);
-    if (istViereck(ecken) && flaeche(ecken) > bildFlaeche * 0.03) return eckenSortieren(ecken);
+    if (istViereck(ecken) && flaeche(ecken) > bildFlaeche * 0.03) {
+      return randeckenLoesen(eckenSortieren(ecken), binaer, breite, hoehe);
+    }
   }
   return null;
 }

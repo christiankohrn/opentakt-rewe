@@ -504,6 +504,43 @@ def test_mail_ohne_anhang_wird_pdf_wenn_absender_passt(session, monkeypatch):
     assert "12,99" in (belege[0].text_auszug or "") or "4711" in (belege[0].text_auszug or "")
 
 
+def test_zaehlpixel_wird_aus_dem_html_entfernt():
+    html = (
+        '<img src="https://u.example.sendgrid.net/wf/open" width="1" height="1">'
+        '<img src="https://cdn.example/logo.png" width="160" alt="Lime">'
+    )
+    neu = postfach._zaehlpixel_entfernen(html)
+    assert "sendgrid" not in neu
+    assert "logo.png" in neu
+
+
+def test_html_mail_behaelt_bild_und_ignoriert_zaehlpixel():
+    import io
+
+    import pymupdf
+    from PIL import Image
+
+    puff = io.BytesIO()
+    Image.new("RGB", (40, 20), (5, 197, 0)).save(puff, format="PNG")
+    png = puff.getvalue()
+    geholt: list[str] = []
+
+    def laden(url: str) -> bytes:
+        geholt.append(url)
+        return png
+
+    html = (
+        "<p>Rechnung 4711 Gesamtbetrag 12,99 EUR</p>"
+        '<img src="https://cdn.example/logo.png" width="40" height="20" alt="Logo">'
+        '<img src="https://u.example.sendgrid.net/wf/open" width="1" height="1">'
+    )
+    pdf = postfach.html_als_pdf(html, bild_holen=laden)
+    assert geholt == ["https://cdn.example/logo.png"]
+    assert "4711" in postfach._pdf_text(pdf)
+    dokument = pymupdf.open(stream=pdf, filetype="pdf")
+    assert dokument[0].get_images()
+
+
 def test_mail_ohne_anhang_html_und_domain(session, monkeypatch):
     ergebnis = _abruf(
         session,
