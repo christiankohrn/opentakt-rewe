@@ -382,6 +382,46 @@ def test_geaenderte_rechnungsnummer_gibt_den_alten_beleg_frei(session):
     assert session.scalar(select(Beleg).where(Beleg.rechnungsnummer == "26.3432", Beleg.betrag == Decimal("993.65"))) is None
 
 
+def test_zuordnung_uebernimmt_beleg_von_anderer_zeile(session):
+    lastschrift = Bewegung(
+        quelle="amex",
+        datum=date(2026, 11, 23),
+        betrag=Decimal("-32.99"),
+        waehrung="EUR",
+        gegenpartei="WWW.DEUTSCHEBAHN.COM",
+        zweck="",
+        fingerabdruck="bahn-last-uebernahme",
+    )
+    gutschrift = Bewegung(
+        quelle="n26",
+        datum=date(2026, 11, 30),
+        betrag=Decimal("32.99"),
+        waehrung="EUR",
+        gegenpartei="DB Vertrieb GmbH",
+        zweck="Fahrgastrechte",
+        fingerabdruck="bahn-gut-uebernahme",
+    )
+    beleg = Beleg(
+        sha256="bahn-uebernahme",
+        dateiname="auszahlung.pdf",
+        art="beleg",
+        quelle="n26",
+        betrag=Decimal("32.90"),
+        datum=date(2026, 11, 26),
+        partner="DB Fernverkehr AG",
+        text_auszug="DB Fernverkehr",
+        pruefung="",
+        datei="auszahlung.pdf",
+        erstellt=date(2026, 11, 26),
+    )
+    session.add_all([lastschrift, gutschrift, beleg])
+    session.flush()
+    manuell(session, lastschrift.bewegung_id, beleg.beleg_id)
+    manuell(session, gutschrift.bewegung_id, beleg.beleg_id)
+    assert gutschrift.beleg_id == beleg.beleg_id
+    assert lastschrift.beleg_id is None
+
+
 def test_beleg_gruppen_begrenzt_auf_30_tage_bis_auf_knopfdruck(session):
     from app.belege import beleg_gruppen
 

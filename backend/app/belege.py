@@ -513,7 +513,7 @@ def setze_belege(session: Session, bewegung_id: int, beleg_ids: list[int]) -> Be
         andere = session.scalar(select(BewegungBeleg).where(BewegungBeleg.beleg_id == beleg_id))
         spalte = session.scalar(select(Bewegung).where(Bewegung.beleg_id == beleg_id, Bewegung.bewegung_id != bewegung_id))
         if andere is not None or spalte is not None:
-            raise ValueError("Dieser Beleg hängt schon an einer anderen Bewegung.")
+            loese_belege(session, [beleg_id])
         session.add(BewegungBeleg(bewegung_id=bewegung_id, beleg_id=beleg_id, zuordnung="manuell"))
         gesehen.append(beleg_id)
         if bewegung.betrag > 0:
