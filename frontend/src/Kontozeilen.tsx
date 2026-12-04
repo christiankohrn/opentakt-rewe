@@ -452,10 +452,7 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
               gewaehlt={belegIds}
               sortierung={null}
               onZeile={(_event, indexZeile) => setAnzeige(gefiltertBelege[indexZeile].beleg_id)}
-              onDoppel={(indexZeile) => {
-                const vorschlag = gefiltertBelege[indexZeile];
-                if (!vorschlag.fremd) umschalten(vorschlag.beleg_id);
-              }}
+              onDoppel={(indexZeile) => umschalten(gefiltertBelege[indexZeile].beleg_id)}
               onKontext={(event, indexZeile) => {
                 const vorschlag = gefiltertBelege[indexZeile];
                 if (!vorschlag.fremd) return false;
@@ -465,10 +462,9 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
               vorn={(vorschlag) => (
                 <input
                   type="checkbox"
-                  aria-label={vorschlag.fremd ? "bereits einer anderen Kontozeile zugeordnet" : vorschlag.zugeordnet ? "zugeordnet" : "Beleg auswählen"}
+                  aria-label={vorschlag.fremd ? "Beleg übernehmen" : vorschlag.zugeordnet ? "zugeordnet" : "Beleg auswählen"}
                   checked={belegIds.includes(vorschlag.beleg_id)}
-                  disabled={Boolean(vorschlag.fremd)}
-                  title={vorschlag.fremd ? fremdHinweis(vorschlag) : undefined}
+                  title={vorschlag.fremd ? `${fremdHinweis(vorschlag)}. Haken übernimmt den Beleg.` : undefined}
                   onClick={(event) => event.stopPropagation()}
                   onDoubleClick={(event) => event.stopPropagation()}
                   onChange={() => umschalten(vorschlag.beleg_id)}
