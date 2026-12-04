@@ -157,6 +157,46 @@ def test_import_defektes_pdf_stuerzt_nicht_ab(session, monkeypatch):
     assert beleg.ocr_status in {"ohne", "text"}
 
 
+def test_weisser_seitenrand_wird_abgeschnitten():
+    import io
+
+    from PIL import Image
+
+    bild = Image.new("RGB", (800, 1000), (255, 255, 255))
+    for x in range(300, 500):
+        for y in range(100, 900):
+            bild.putpixel((x, y), (20, 20, 20))
+    puffer = io.BytesIO()
+    bild.save(puffer, format="PNG")
+    neu = Image.open(io.BytesIO(ocr_modul._weissen_rand_abschneiden(puffer.getvalue())))
+    assert neu.size[0] < 250
+    assert neu.size[1] > 700
+
+
+def test_ocr_wiederholt_mit_abgeschnittenem_rand(monkeypatch):
+    import io
+
+    from PIL import Image
+
+    bild = Image.new("RGB", (400, 400), (255, 255, 255))
+    for x in range(150, 250):
+        for y in range(40, 360):
+            bild.putpixel((x, y), (10, 10, 10))
+    puffer = io.BytesIO()
+    bild.save(puffer, format="PNG")
+    aufrufe = {"n": 0}
+
+    def fake(_png: bytes) -> str:
+        aufrufe["n"] += 1
+        if aufrufe["n"] == 1:
+            return ""
+        return "Gesamtbetrag 51,48 EUR\n" * 3
+
+    monkeypatch.setattr(ocr_modul, "_ocr_png", fake)
+    assert "51,48" in ocr_modul._ocr_png_mit_zuschnitt(puffer.getvalue())
+    assert aufrufe["n"] == 2
+
+
 def test_ocr_nachholen(session, monkeypatch):
     _ohne_tesseract(monkeypatch)
     ergebnis = importiere(session, "bon.jpg", _bild(), "beleg", "scan")

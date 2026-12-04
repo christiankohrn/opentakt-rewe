@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ApiFehler, betragEingabe, dateiSenden, hatExterneDateien } from "./api";
-import { IconUpload } from "./icons";
+import { ApiFehler, api, betragEingabe, dateiSenden, hatExterneDateien } from "./api";
+import { IconPostfach, IconUpload } from "./icons";
 import { useKategorien } from "./konten";
 import { LokaleDateiVorschau } from "./vorschau";
 
@@ -291,6 +291,55 @@ export function DateiImportKnopf({
   );
 }
 
+export function PostfachAbrufKnopf({
+  onFehler,
+  className = "postfach-knopf",
+}: {
+  onFehler: (text: string) => void;
+  className?: string;
+}) {
+  const [laeuft, setLaeuft] = useState(false);
+  const [meldung, setMeldung] = useState("");
+
+  async function abrufen() {
+    setLaeuft(true);
+    try {
+      const daten = await api<{ mails: number; neu: number; uebersprungen: number; fehler: string[] }>(
+        "/api/mailimport/abrufen",
+        { method: "POST" },
+      );
+      window.dispatchEvent(new Event("buchhaltung:belege-aktualisiert"));
+      if (daten.fehler.length) {
+        onFehler(daten.fehler.join(" "));
+        setMeldung("Abruf mit Fehlern");
+      } else {
+        onFehler("");
+        setMeldung(daten.neu ? `${daten.neu} neue Belege` : "Keine neuen Belege");
+      }
+    } catch (exc) {
+      const text = exc instanceof ApiFehler ? exc.message : "Abruf fehlgeschlagen.";
+      onFehler(text);
+      setMeldung("Abruf fehlgeschlagen");
+    } finally {
+      setLaeuft(false);
+    }
+  }
+
+  const titel = laeuft ? "Postfach wird abgerufen" : meldung || "Postfach jetzt abrufen";
+  return (
+    <button
+      type="button"
+      className={className}
+      title={titel}
+      aria-label={titel}
+      disabled={laeuft}
+      onClick={() => void abrufen()}
+    >
+      <IconPostfach className="navi-icon" />
+    </button>
+  );
+}
+
 export function Ablegen({ onFehler }: { onFehler: (text: string) => void }) {
   const { warteschlange, gesamt, dazu, weiter, ueberspringen, schliessen } = useDateiWarteschlange();
   const dateiInput = useRef<HTMLInputElement>(null);
@@ -314,35 +363,38 @@ export function Ablegen({ onFehler }: { onFehler: (text: string) => void }) {
 
   return (
     <>
-      <div
-        className="ablage-nav"
-        role="button"
-        tabIndex={0}
-        onClick={() => dateiInput.current?.click()}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            dateiInput.current?.click();
-          }
-        }}
-        onDragEnter={(event) => event.preventDefault()}
-        onDragOver={(event) => event.preventDefault()}
-        onDrop={fallen}
-        onPaste={einfuegen}
-      >
-        <IconUpload className="navi-icon" />
-        <span>Dokumente ablegen</span>
-        <input
-          ref={dateiInput}
-          type="file"
-          multiple
-          accept={DATEI_ACCEPT}
-          style={{ display: "none" }}
-          onChange={(event) => {
-            if (event.target.files?.length) dazu([...event.target.files]);
-            event.target.value = "";
+      <div className="ablage-zeile">
+        <div
+          className="ablage-nav"
+          role="button"
+          tabIndex={0}
+          onClick={() => dateiInput.current?.click()}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              dateiInput.current?.click();
+            }
           }}
-        />
+          onDragEnter={(event) => event.preventDefault()}
+          onDragOver={(event) => event.preventDefault()}
+          onDrop={fallen}
+          onPaste={einfuegen}
+        >
+          <IconUpload className="navi-icon" />
+          <span>Dokumente ablegen</span>
+          <input
+            ref={dateiInput}
+            type="file"
+            multiple
+            accept={DATEI_ACCEPT}
+            style={{ display: "none" }}
+            onChange={(event) => {
+              if (event.target.files?.length) dazu([...event.target.files]);
+              event.target.value = "";
+            }}
+          />
+        </div>
+        <PostfachAbrufKnopf onFehler={onFehler} />
       </div>
       {warteschlange.length > 0 && (
         <AblegenModal

@@ -7,7 +7,7 @@ import { KundenSeite } from "./Kunden";
 import { KontozeilenSeite } from "./Kontozeilen";
 import { EinstellungenSeite } from "./Optionen";
 import { RechnungenSeite } from "./Rechnungen";
-import { Ablegen, DateiImportKnopf } from "./Ablegen";
+import { Ablegen, DateiImportKnopf, PostfachAbrufKnopf } from "./Ablegen";
 import { ScanSeite } from "./Scan";
 import { KontoSeite } from "./Konto";
 import { PasswortSetzen, PasswortVergessen } from "./Zugang";
@@ -105,6 +105,7 @@ export function App() {
           <DateiImportKnopf onFehler={setFehler} className="mobil-icon-knopf" title="Dokument importieren">
             <IconUpload className="navi-icon" />
           </DateiImportKnopf>
+          <PostfachAbrufKnopf onFehler={setFehler} className="mobil-icon-knopf" />
           <button type="button" className="thema-knopf-mobil" onClick={cycle} title={themeTitel} aria-label={themeTitel}>{dark ? <IconSun className="navi-icon" /> : <IconMoon className="navi-icon" />}</button>
           <LinkIntern href="/konto" className={`mobil-icon-knopf ${route.seite === "konto" ? "aktiv" : ""}`} title="Konto & Sicherheit"><IconKonto className="navi-icon" /></LinkIntern>
           <button type="button" className="mobil-icon-knopf" onClick={() => void abmelden(true)} title="Abmelden" aria-label="Abmelden"><IconAbmelden className="navi-icon" /></button>

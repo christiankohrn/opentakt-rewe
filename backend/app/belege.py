@@ -95,6 +95,10 @@ def importiere(session: Session, dateiname: str, inhalt: bytes, art: str, quelle
         raise ValueError(f"Unbekannte Art {art}.")
     if not _quelle_gueltig(session, quelle):
         raise ValueError(f"Unbekannte Quelle {quelle}.")
+    if dateiname.lower().endswith(".pdf"):
+        from app.scanpdf import scan_pdf_verkleinern
+
+        inhalt = scan_pdf_verkleinern(inhalt)
     digest = hashlib.sha256(inhalt).hexdigest()
     vorhanden = session.scalar(select(Beleg).where(Beleg.sha256 == digest))
     if vorhanden is not None:
