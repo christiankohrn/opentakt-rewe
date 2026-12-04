@@ -423,6 +423,18 @@ def _geraten(session: Session) -> int:
     return treffer
 
 
+# Rechnung oft erst nach der Fahrt angefordert: der Beleg darf bis zu 60 Tage
+# nach der Buchung liegen. Davor bleibt das Fenster eng.
+_NACH_BUCHUNG_TAGE = 60
+_VOR_BUCHUNG_AUTO = 14
+_VOR_BUCHUNG_VORSCHLAG = 30
+
+
+def _abstand(buchung: date, beleg_datum: date) -> int:
+    """Positiv, wenn der Beleg vor der Buchung liegt."""
+    return (buchung - beleg_datum).days
+
+
 def _rahmen_passt(beleg: Beleg, bewegung: Bewegung) -> bool:
     if beleg.betrag is None:
         return False
@@ -433,8 +445,11 @@ def _rahmen_passt(beleg: Beleg, bewegung: Bewegung) -> bool:
     elif bewegung.betrag >= 0:
         return False
     if beleg.datum is not None:
-        fenster = 60 if ist_ausgang else 14
-        if abs((bewegung.datum - beleg.datum).days) > fenster:
+        abstand = _abstand(bewegung.datum, beleg.datum)
+        if ist_ausgang:
+            if abs(abstand) > 60:
+                return False
+        elif abstand < -_NACH_BUCHUNG_TAGE or abstand > _VOR_BUCHUNG_AUTO:
             return False
     return True
 
@@ -1657,8 +1672,8 @@ def beleg_gruppen(session: Session, bewegung: Bewegung, alle: bool = False) -> d
             if stichtag is None:
                 ausgeblendet += 1
                 continue
-            diff = (bewegung.datum - stichtag).days
-            if diff < -5 or diff > 30:
+            diff = _abstand(bewegung.datum, stichtag)
+            if diff < -_NACH_BUCHUNG_TAGE or diff > _VOR_BUCHUNG_VORSCHLAG:
                 ausgeblendet += 1
                 continue
         gruende = []

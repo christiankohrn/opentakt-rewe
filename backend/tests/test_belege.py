@@ -422,6 +422,39 @@ def test_zuordnung_uebernimmt_beleg_von_anderer_zeile(session):
     assert lastschrift.beleg_id is None
 
 
+def test_beleg_nach_der_buchung_bleibt_zuordenbar(session):
+    from app.belege import _rahmen_passt, beleg_gruppen
+
+    bewegung = Bewegung(
+        quelle="amex",
+        datum=date(2026, 11, 12),
+        betrag=Decimal("-46.49"),
+        waehrung="EUR",
+        gegenpartei="DB Vertrieb GmbH",
+        zweck="Fahrkarte",
+        fingerabdruck="bahn-spaeter",
+    )
+    beleg = Beleg(
+        sha256="bahn-spaeter",
+        dateiname="bahn-46.pdf",
+        art="beleg",
+        quelle="amex",
+        betrag=Decimal("46.49"),
+        datum=date(2026, 12, 4),
+        partner="DB Fernverkehr AG",
+        text_auszug="Deutsche Bahn Fahrkarte",
+        pruefung="",
+        datei="bahn-46.pdf",
+        erstellt=date(2026, 12, 4),
+    )
+    session.add_all([bewegung, beleg])
+    session.flush()
+    assert _rahmen_passt(beleg, bewegung)
+    gruppen = beleg_gruppen(session, bewegung)
+    assert [eintrag["beleg_id"] for eintrag in gruppen["vorschlaege"]] == [beleg.beleg_id]
+    assert gruppen["ausgeblendet"] == 0
+
+
 def test_beleg_gruppen_begrenzt_auf_30_tage_bis_auf_knopfdruck(session):
     from app.belege import beleg_gruppen
 
