@@ -222,10 +222,11 @@ ExecStart=$APP/backend/.venv/bin/python -m app.cli mailimport
 EOF
 cat > /etc/systemd/system/buchhaltung-mailimport.timer <<EOF
 [Unit]
-Description=Opentakt Rewe Postfach-Abruf alle 15 Minuten
+Description=Opentakt Rewe Postfach-Abruf alle 5 Minuten
 
 [Timer]
-OnCalendar=*:0/15
+OnCalendar=*:0/5
+AccuracySec=30s
 Persistent=true
 
 [Install]

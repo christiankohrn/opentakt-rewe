@@ -137,6 +137,59 @@ def _ocr_png(png: bytes) -> str:
     return _tesseract(argumente, png).decode("utf-8", "replace")
 
 
+def _weissen_rand_abschneiden(png: bytes) -> bytes:
+    """Schneidet fast weißen Rand ab.
+
+    Ein Bon als schmales Foto auf einer weißen A4-Seite liefert bei
+    Tesseract sonst sofort gar keinen Text. Dieselben Pixel ohne den
+    Rand werden gelesen.
+    """
+    try:
+        from PIL import Image
+    except ImportError:
+        return png
+    try:
+        bild = Image.open(io.BytesIO(png))
+        grau = bild.convert("L")
+    except Exception:
+        return png
+    maske = grau.point(lambda wert: 255 if wert < 242 else 0)
+    box = maske.getbbox()
+    if not box:
+        return png
+    links, oben, rechts, unten = box
+    breite, hoehe = bild.size
+    if rechts - links > breite * 0.92 and unten - oben > hoehe * 0.92:
+        return png
+    if rechts - links < 40 or unten - oben < 40:
+        return png
+    rand = 12
+    beschnitten = bild.crop((
+        max(0, links - rand),
+        max(0, oben - rand),
+        min(breite, rechts + rand),
+        min(hoehe, unten + rand),
+    ))
+    if beschnitten.size == bild.size:
+        return png
+    puffer = io.BytesIO()
+    beschnitten.save(puffer, format="PNG")
+    return puffer.getvalue()
+
+
+def _ocr_png_mit_zuschnitt(png: bytes) -> str:
+    gelesen = _ocr_png(png).strip()
+    if len(_nutztext(gelesen)) >= _TEXT_MINDESTENS:
+        return gelesen
+    beschnitten = _weissen_rand_abschneiden(png)
+    if beschnitten == png:
+        return gelesen
+    nochmal = _ocr_png(beschnitten).strip()
+    if len(_nutztext(nochmal)) > len(_nutztext(gelesen)):
+        return nochmal
+    return gelesen
+
+
 def text_ermitteln(dateiname: str, inhalt: bytes) -> tuple[str, str, str]:
     """Liefert (Text, Status, Hinweis). Status: text, ocr, ohne oder leer."""
     name = (dateiname or "").lower()
@@ -156,7 +209,7 @@ def text_ermitteln(dateiname: str, inhalt: bytes) -> tuple[str, str, str]:
         if not seiten:
             return "", "ohne", "Kein Text im PDF. Die Seiten ließen sich nicht lesen."
         try:
-            gelesen = "\n".join(_ocr_png(png) for png in seiten).strip()
+            gelesen = "\n".join(_ocr_png_mit_zuschnitt(png) for png in seiten).strip()
         except RuntimeError as exc:
             return "", "ohne", f"Kein Text im PDF. OCR fehlgeschlagen: {exc}"
         if len(_nutztext(gelesen)) < _TEXT_MINDESTENS:
@@ -170,7 +223,7 @@ def text_ermitteln(dateiname: str, inhalt: bytes) -> tuple[str, str, str]:
         if png is None:
             return "", "ohne", "Bild ohne Text. Das Format ließ sich nicht lesen."
         try:
-            gelesen = _ocr_png(png).strip()
+            gelesen = _ocr_png_mit_zuschnitt(png).strip()
         except RuntimeError as exc:
             return "", "ohne", f"Bild ohne Text. OCR fehlgeschlagen: {exc}"
         if len(_nutztext(gelesen)) < _TEXT_MINDESTENS:
