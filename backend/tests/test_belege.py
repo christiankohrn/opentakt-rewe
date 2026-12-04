@@ -346,6 +346,42 @@ def test_geldeingang_ordnet_ausgangsrechnung_zu_und_markiert_bezahlt(session):
     assert rechnung.bezahlt_am == date(2026, 10, 15)
 
 
+def test_geaenderte_rechnungsnummer_gibt_den_alten_beleg_frei(session):
+    from app.belege import ausgangsrechnungen_abgleichen
+    from app.models import Rechnung
+
+    erste = Rechnung(
+        datum=date(2026, 11, 4),
+        name1="Wohnungsgenossenschaft Viersen eG",
+        rechnungs_nr="26.3432",
+        brutto=Decimal("993.65"),
+        netto=Decimal("835.00"),
+    )
+    session.add(erste)
+    session.flush()
+    assert ausgangsrechnungen_abgleichen(session) == 1
+    erste.rechnungs_nr = "26.3438"
+    erste.datum = date(2026, 11, 26)
+    zweite = Rechnung(
+        datum=date(2026, 11, 10),
+        name1="Gemeinnützige Wohnungs-",
+        rechnungs_nr="26.3432",
+        brutto=Decimal("3815.38"),
+        netto=Decimal("3206.20"),
+    )
+    session.add(zweite)
+    session.flush()
+    assert ausgangsrechnungen_abgleichen(session) >= 1
+
+    alt = session.scalar(select(Beleg).where(Beleg.datei == f"rechnung:{erste.rechnungs_id}"))
+    neu = session.scalar(select(Beleg).where(Beleg.datei == f"rechnung:{zweite.rechnungs_id}"))
+    assert alt is not None and alt.rechnungsnummer == "26.3438"
+    assert alt.betrag == Decimal("993.65")
+    assert neu is not None and neu.rechnungsnummer == "26.3432"
+    assert neu.betrag == Decimal("3815.38")
+    assert session.scalar(select(Beleg).where(Beleg.rechnungsnummer == "26.3432", Beleg.betrag == Decimal("993.65"))) is None
+
+
 def test_beleg_gruppen_begrenzt_auf_30_tage_bis_auf_knopfdruck(session):
     from app.belege import beleg_gruppen
 
