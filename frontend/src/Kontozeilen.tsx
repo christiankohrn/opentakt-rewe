@@ -64,7 +64,19 @@ type Vorschlag = {
   eingang?: string | null;
   grund: string;
   zugeordnet?: boolean;
+  fremd?: boolean;
+  fremd_datum?: string | null;
+  fremd_gegenpartei?: string;
+  fremd_betrag?: string | null;
 };
+
+function fremdHinweis(vorschlag: Vorschlag): string {
+  const ziel = [datumDE(vorschlag.fremd_datum), vorschlag.fremd_gegenpartei, vorschlag.fremd_betrag ? geld(vorschlag.fremd_betrag) : ""]
+    .filter(Boolean)
+    .join(" ");
+  const grund = vorschlag.grund ? `${vorschlag.grund} · ` : "";
+  return ziel ? `${grund}bereits bei ${ziel}` : `${grund}bereits zugeordnet`;
+}
 
 type Zeile = Kurz & {
   sicherheit: string;
@@ -86,6 +98,8 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
   const [aktiveAbrechnung, setAktiveAbrechnung] = useState<number | null>(null);
   const [abrVorschauMobil, setAbrVorschauMobil] = useState(false);
   const [abrMenu, setAbrMenu] = useState<{ x: number; y: number; eintrag: AbrechnungDatei } | null>(null);
+  const [zeilenMenu, setZeilenMenu] = useState<{ x: number; y: number; ids: number[] } | null>(null);
+  const [vorschlagMenu, setVorschlagMenu] = useState<{ x: number; y: number; belegId: number; hinweis: string } | null>(null);
   const [konto, setKonto] = useState("");
   const [suche, setSuche] = useState("");
   const [sortierung, setSortierung] = useState<Sortierung | null>(null);
@@ -285,15 +299,45 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
   }
 
   useEffect(() => {
-    if (!abrMenu) return;
-    const schliessen = () => setAbrMenu(null);
+    if (!abrMenu && !zeilenMenu && !vorschlagMenu) return;
+    const schliessen = () => {
+      setAbrMenu(null);
+      setZeilenMenu(null);
+      setVorschlagMenu(null);
+    };
     window.addEventListener("click", schliessen);
     window.addEventListener("scroll", schliessen, true);
     return () => {
       window.removeEventListener("click", schliessen);
       window.removeEventListener("scroll", schliessen, true);
     };
-  }, [abrMenu]);
+  }, [abrMenu, zeilenMenu, vorschlagMenu]);
+
+  async function zeilenLoesen(ids: number[]) {
+    setZeilenMenu(null);
+    try {
+      for (const id of ids) {
+        await api("/api/bewegungen/" + id + "/zuordnung", { method: "POST", body: JSON.stringify({ beleg_ids: [] }) });
+      }
+      await laden(konto);
+      if (detail && bewegungId) await oeffnen(bewegungId, alleBelege);
+      onFehler("");
+    } catch (exc) {
+      onFehler(exc instanceof ApiFehler ? exc.message : "Verknüpfung nicht gelöst.");
+    }
+  }
+
+  async function vorschlagLoesen(belegId: number) {
+    setVorschlagMenu(null);
+    try {
+      await api("/api/belege/verknuepfung-loesen", { method: "POST", body: JSON.stringify({ beleg_ids: [belegId] }) });
+      await laden(konto);
+      if (detail && bewegungId) await oeffnen(bewegungId, alleBelege);
+      onFehler("");
+    } catch (exc) {
+      onFehler(exc instanceof ApiFehler ? exc.message : "Verknüpfung nicht gelöst.");
+    }
+  }
 
   async function abrechnungAnDatevSenden(eintrag: AbrechnungDatei) {
     setAbrMenu(null);
@@ -387,7 +431,7 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
     const q = belegSuche.trim().toLowerCase();
     if (!q) return eintraege;
     return eintraege.filter((v) => {
-      const text = `${v.dateiname} ${v.partner} ${v.rechnungsnummer || ""} ${v.betrag || ""} ${v.datum || ""} ${v.grund || ""}`.toLowerCase();
+      const text = `${v.dateiname} ${v.partner} ${v.rechnungsnummer || ""} ${v.betrag || ""} ${v.datum || ""} ${v.grund || ""} ${v.fremd ? fremdHinweis(v) : ""}`.toLowerCase();
       return text.includes(q);
     });
   }
@@ -408,12 +452,23 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
               gewaehlt={belegIds}
               sortierung={null}
               onZeile={(_event, indexZeile) => setAnzeige(gefiltertBelege[indexZeile].beleg_id)}
-              onDoppel={(indexZeile) => umschalten(gefiltertBelege[indexZeile].beleg_id)}
+              onDoppel={(indexZeile) => {
+                const vorschlag = gefiltertBelege[indexZeile];
+                if (!vorschlag.fremd) umschalten(vorschlag.beleg_id);
+              }}
+              onKontext={(event, indexZeile) => {
+                const vorschlag = gefiltertBelege[indexZeile];
+                if (!vorschlag.fremd) return false;
+                setVorschlagMenu({ x: event.clientX, y: event.clientY, belegId: vorschlag.beleg_id, hinweis: fremdHinweis(vorschlag) });
+              }}
+              klasse={(vorschlag) => vorschlag.fremd ? "fremd" : ""}
               vorn={(vorschlag) => (
                 <input
                   type="checkbox"
-                  aria-label={vorschlag.zugeordnet ? "zugeordnet" : "Beleg auswählen"}
+                  aria-label={vorschlag.fremd ? "bereits einer anderen Kontozeile zugeordnet" : vorschlag.zugeordnet ? "zugeordnet" : "Beleg auswählen"}
                   checked={belegIds.includes(vorschlag.beleg_id)}
+                  disabled={Boolean(vorschlag.fremd)}
+                  title={vorschlag.fremd ? fremdHinweis(vorschlag) : undefined}
                   onClick={(event) => event.stopPropagation()}
                   onDoubleClick={(event) => event.stopPropagation()}
                   onChange={() => umschalten(vorschlag.beleg_id)}
@@ -423,7 +478,7 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
                 { key: "partner", titel: "Partner", zelle: (vorschlag) => vorschlag.partner || vorschlag.dateiname },
                 { key: "betrag", titel: "Betrag", zelle: (vorschlag) => vorschlag.betrag ? geld(vorschlag.betrag) : "—", ausrichtung: "rechts", nowrap: true },
                 { key: "datum", titel: "Belegdatum", zelle: (vorschlag) => datumDE(vorschlag.datum) || "—", nowrap: true },
-                { key: "grund", titel: "Treffer", zelle: (vorschlag) => vorschlag.grund || "—" },
+                { key: "grund", titel: "Treffer", zelle: (vorschlag) => vorschlag.fremd ? fremdHinweis(vorschlag) : (vorschlag.grund || "—") },
                 { key: "dateiname", titel: "Datei", zelle: (vorschlag) => vorschlag.dateiname },
               ]}
             />
@@ -544,6 +599,15 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
               onDoppel={(indexZeile) => {
                 setDetail(true);
                 gehe("/kontozeilen/" + sichtbar[indexZeile].bewegung_id);
+              }}
+              onKontext={(event, indexZeile) => {
+                const eintrag = sichtbar[indexZeile];
+                const ziel = gewaehlt.includes(eintrag.bewegung_id) ? gewaehlt : [eintrag.bewegung_id];
+                if (!gewaehlt.includes(eintrag.bewegung_id)) {
+                  setGewaehlt([eintrag.bewegung_id]);
+                  setAnker(indexZeile);
+                }
+                setZeilenMenu({ x: event.clientX, y: event.clientY, ids: ziel });
               }}
               vorn={(eintrag) => (
                 <input
@@ -820,6 +884,10 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
   );
 
   const hatMobilDetail = (ansicht === "umsaetze" && detail && Boolean(bewegungId)) || (ansicht === "abrechnungen" && abrVorschauMobil && Boolean(aktiveAbrObj));
+  const zeilenMitBeleg = (zeilenMenu?.ids || []).filter((id) => {
+    const eintrag = liste.find((zeile) => zeile.bewegung_id === id);
+    return Boolean(eintrag && ((eintrag.beleg_anzahl || 0) > 0 || eintrag.beleg_id));
+  });
 
   return (
     <div className={`seite ${hatMobilDetail ? "hat-detail" : "nur-liste"}`} onDragOver={(event) => event.preventDefault()} onDrop={fallen}>
@@ -911,6 +979,20 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
           </div>
         }
       />
+      {zeilenMenu && (
+        <div className="menu" style={{ left: zeilenMenu.x, top: zeilenMenu.y }} onClick={(event) => event.stopPropagation()}>
+          <div className="menu-titel">{zeilenMenu.ids.length === 1 ? "Kontozeile" : `${zeilenMenu.ids.length} Kontozeilen`}</div>
+          <button type="button" disabled={zeilenMitBeleg.length === 0} onClick={() => void zeilenLoesen(zeilenMitBeleg)}>
+            {zeilenMitBeleg.length > 1 ? `Verknüpfungen lösen (${zeilenMitBeleg.length})` : "Verknüpfung lösen"}
+          </button>
+        </div>
+      )}
+      {vorschlagMenu && (
+        <div className="menu" style={{ left: vorschlagMenu.x, top: vorschlagMenu.y }} onClick={(event) => event.stopPropagation()}>
+          <div className="menu-titel">{vorschlagMenu.hinweis}</div>
+          <button type="button" onClick={() => void vorschlagLoesen(vorschlagMenu.belegId)}>Verknüpfung lösen</button>
+        </div>
+      )}
     </div>
   );
 }

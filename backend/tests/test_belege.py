@@ -394,6 +394,76 @@ def test_beleg_gruppen_begrenzt_auf_30_tage_bis_auf_knopfdruck(session):
     assert komplett["ausgeblendet"] == 0
 
 
+def test_zugeordneter_beleg_bleibt_sichtbar_und_laesst_sich_loesen(session):
+    from app.belege import beleg_gruppen, loese_belege
+
+    lastschrift = Bewegung(
+        quelle="amex",
+        datum=date(2026, 11, 23),
+        betrag=Decimal("-32.99"),
+        waehrung="EUR",
+        gegenpartei="WWW.DEUTSCHEBAHN.COM",
+        zweck="852174008242",
+        fingerabdruck="bahn-lastschrift",
+    )
+    gutschrift = Bewegung(
+        quelle="n26",
+        datum=date(2026, 11, 30),
+        betrag=Decimal("32.99"),
+        waehrung="EUR",
+        gegenpartei="DB Vertrieb GmbH",
+        zweck="Gutschriften Fahrgastrechte",
+        fingerabdruck="bahn-gutschrift",
+    )
+    belegt = Beleg(
+        sha256="bahn-belegt",
+        dateiname="bahn.pdf",
+        art="beleg",
+        quelle="amex",
+        betrag=Decimal("32.99"),
+        datum=date(2026, 11, 25),
+        partner="Deutsche Bahn",
+        text_auszug="Deutsche Bahn",
+        pruefung="",
+        datei="bahn.pdf",
+        erstellt=date(2026, 11, 25),
+    )
+    frei = Beleg(
+        sha256="bahn-frei",
+        dateiname="frei.pdf",
+        art="beleg",
+        quelle="n26",
+        betrag=Decimal("32.99"),
+        datum=date(2026, 11, 28),
+        partner="DB Vertrieb",
+        text_auszug="DB Vertrieb",
+        pruefung="",
+        datei="frei.pdf",
+        erstellt=date(2026, 11, 28),
+    )
+    session.add_all([lastschrift, gutschrift, belegt, frei])
+    session.flush()
+    manuell(session, lastschrift.bewegung_id, belegt.beleg_id)
+
+    gruppen = beleg_gruppen(session, gutschrift)
+    ids = [eintrag["beleg_id"] for eintrag in gruppen["vorschlaege"]]
+    assert frei.beleg_id in ids
+    assert belegt.beleg_id in ids
+    assert ids.index(frei.beleg_id) < ids.index(belegt.beleg_id)
+    fremd = next(eintrag for eintrag in gruppen["vorschlaege"] if eintrag["beleg_id"] == belegt.beleg_id)
+    assert fremd["fremd"] is True
+    assert fremd["zugeordnet"] is False
+    assert fremd["fremd_gegenpartei"] == "WWW.DEUTSCHEBAHN.COM"
+    assert fremd["fremd_betrag"] == "-32.99"
+    assert fremd["fremd_datum"] == "2026-11-23"
+
+    assert loese_belege(session, [belegt.beleg_id]) == 1
+    assert lastschrift.beleg_id is None
+    danach = beleg_gruppen(session, gutschrift)
+    geloest = next(eintrag for eintrag in danach["vorschlaege"] if eintrag["beleg_id"] == belegt.beleg_id)
+    assert geloest["fremd"] is False
+
+
 def test_belege_konto_aendern(session):
     from app.belege_routes import BelegeKontoIn, belege_konto_setzen
 

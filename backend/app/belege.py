@@ -504,6 +504,32 @@ def manuell(session: Session, bewegung_id: int, beleg_id: int | None) -> Bewegun
     return setze_belege(session, bewegung_id, [] if beleg_id is None else [beleg_id])
 
 
+def loese_belege(session: Session, beleg_ids: list[int]) -> int:
+    """Löst die Zuordnung der Belege zu ihren Kontozeilen, ohne die Belege zu löschen."""
+    geloest = 0
+    for beleg_id in beleg_ids:
+        bewegung_ids = {
+            link.bewegung_id
+            for link in session.scalars(select(BewegungBeleg).where(BewegungBeleg.beleg_id == beleg_id))
+        }
+        for bewegung in session.scalars(select(Bewegung).where(Bewegung.beleg_id == beleg_id)):
+            bewegung_ids.add(bewegung.bewegung_id)
+        if not bewegung_ids:
+            continue
+        for bewegung_id in bewegung_ids:
+            rest = [
+                link.beleg_id
+                for link in session.scalars(select(BewegungBeleg).where(BewegungBeleg.bewegung_id == bewegung_id))
+                if link.beleg_id != beleg_id
+            ]
+            bewegung = session.get(Bewegung, bewegung_id)
+            if bewegung is not None and bewegung.beleg_id and bewegung.beleg_id != beleg_id and bewegung.beleg_id not in rest:
+                rest.insert(0, bewegung.beleg_id)
+            setze_belege(session, bewegung_id, rest)
+        geloest += 1
+    return geloest
+
+
 def entfernen(session: Session, beleg_id: int) -> None:
     beleg = session.get(Beleg, beleg_id)
     if beleg is None:
@@ -1545,6 +1571,27 @@ def bewegung_je_beleg(session: Session) -> dict[int, Bewegung]:
     return zuordnung
 
 
+def _fremd_ziel(session: Session, bewegung_id: int) -> dict[int, dict]:
+    """Beleg-Id → Kontozeile, an der der Beleg schon hängt (nicht die aktuelle)."""
+    bewegungen = {eintrag.bewegung_id: eintrag for eintrag in session.scalars(select(Bewegung))}
+    ziele: dict[int, dict] = {}
+
+    def merken(beleg_id: int | None, ziel: Bewegung | None) -> None:
+        if beleg_id is None or ziel is None or ziel.bewegung_id == bewegung_id or beleg_id in ziele:
+            return
+        ziele[beleg_id] = {
+            "fremd_datum": ziel.datum.isoformat(),
+            "fremd_gegenpartei": ziel.gegenpartei or "",
+            "fremd_betrag": f"{ziel.betrag:.2f}",
+        }
+
+    for ziel in bewegungen.values():
+        merken(ziel.beleg_id, ziel)
+    for link in session.scalars(select(BewegungBeleg)):
+        merken(link.beleg_id, bewegungen.get(link.bewegung_id))
+    return ziele
+
+
 def beleg_gruppen(session: Session, bewegung: Bewegung, alle: bool = False) -> dict:
     ausgangsrechnungen_abgleichen(session)
     gelernte = _gelernte_gegenparteien(session)
@@ -1552,17 +1599,19 @@ def beleg_gruppen(session: Session, bewegung: Bewegung, alle: bool = False) -> d
     if bewegung.beleg_id:
         eigene.add(bewegung.beleg_id)
     fremd = _belegt(session) - eigene
+    fremd_ziel = _fremd_ziel(session, bewegung.bewegung_id)
     vorschlaege = []
     uebrige = []
     ausgeblendet = 0
     for beleg in session.scalars(select(Beleg).where(Beleg.art != "abrechnung").order_by(Beleg.dateiname)):
-        if beleg.beleg_id in fremd:
-            continue
+        ist_fremd = beleg.beleg_id in fremd
         ist_ausgang = beleg.art == "ausgang" or beleg.quelle == "ausgang"
-        if bewegung.betrag > 0 and not ist_ausgang and beleg.beleg_id not in eigene:
-            continue
-        if bewegung.betrag < 0 and ist_ausgang and beleg.beleg_id not in eigene:
-            continue
+        richtung_fremd = (bewegung.betrag > 0 and not ist_ausgang) or (bewegung.betrag < 0 and ist_ausgang)
+        if richtung_fremd and beleg.beleg_id not in eigene and not ist_fremd:
+            # Erstattung: derselbe Betrag darf auch auf der Gegenseite vorgeschlagen werden.
+            gleicher_betrag = beleg.betrag is not None and abs(beleg.betrag) == abs(bewegung.betrag)
+            if not gleicher_betrag:
+                continue
         if not alle and beleg.beleg_id not in eigene:
             stichtag = beleg.datum or (beleg.erstellt.date() if isinstance(beleg.erstellt, datetime) else beleg.erstellt)
             if stichtag is None:
@@ -1603,19 +1652,29 @@ def beleg_gruppen(session: Session, bewegung: Bewegung, alle: bool = False) -> d
             "eingang": beleg.erstellt.date().isoformat() if isinstance(beleg.erstellt, datetime) else (beleg.erstellt.isoformat() if beleg.erstellt else None),
             "grund": ", ".join(gruende),
             "zugeordnet": beleg.beleg_id in eigene,
+            "fremd": ist_fremd,
+            "fremd_datum": fremd_ziel.get(beleg.beleg_id, {}).get("fremd_datum"),
+            "fremd_gegenpartei": fremd_ziel.get(beleg.beleg_id, {}).get("fremd_gegenpartei", ""),
+            "fremd_betrag": fremd_ziel.get(beleg.beleg_id, {}).get("fremd_betrag"),
             "_rang": rang,
             "_tage": tage_abstand,
+            "_quer": richtung_fremd and beleg.beleg_id not in eigene,
         }
+        if ist_fremd:
+            if rang >= 2:
+                vorschlaege.append(eintrag)
+            continue
         if eintrag["zugeordnet"] or rang >= 2:
             vorschlaege.append(eintrag)
         else:
             uebrige.append(eintrag)
-    vorschlaege.sort(key=lambda e: (not e["zugeordnet"], -e["_rang"], e["_tage"], e["dateiname"]))
+    vorschlaege.sort(key=lambda e: (e["fremd"], e["_quer"], not e["zugeordnet"], -e["_rang"], e["_tage"], e["dateiname"]))
     uebrige.sort(key=lambda e: (e["_tage"], e["dateiname"]))
     for liste in (vorschlaege, uebrige):
         for eintrag in liste:
             eintrag.pop("_rang", None)
             eintrag.pop("_tage", None)
+            eintrag.pop("_quer", None)
     return {
         "vorschlaege": vorschlaege,
         "uebrige": uebrige,
