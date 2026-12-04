@@ -102,6 +102,7 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
   const [vorschlagMenu, setVorschlagMenu] = useState<{ x: number; y: number; belegId: number; hinweis: string } | null>(null);
   const [konto, setKonto] = useState("");
   const [suche, setSuche] = useState("");
+  const [nurOhneBeleg, setNurOhneBeleg] = useState(false);
   const [sortierung, setSortierung] = useState<Sortierung | null>(null);
   const [gewaehlt, setGewaehlt] = useState<number[]>([]);
   const [anker, setAnker] = useState(-1);
@@ -373,6 +374,7 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
   }
 
   const gefiltert = liste.filter((eintrag) => {
+    if (nurOhneBeleg && (eintrag.beleg_id || eintrag.beleg_anzahl)) return false;
     const q = suche.trim().toLowerCase();
     if (!q) return true;
     const text = `${eintrag.gegenpartei} ${eintrag.zweck} ${eintrag.betrag} ${eintrag.datum} ${eintrag.beleg_dateiname} ${eintrag.import_dateiname || ""}`.toLowerCase();
@@ -554,8 +556,12 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
               )}
             </div>
             <div className="actions" style={{ margin: 0 }}>
-              {(suche.trim() || sortierung || konto) && (
-                <button type="button" className="secondary kompakt-knopf" onClick={() => { setSortierung(null); setSuche(""); setKonto(""); setAnker(-1); }}>
+              <label className="check">
+                <input type="checkbox" checked={nurOhneBeleg} onChange={(event) => setNurOhneBeleg(event.target.checked)} />
+                Nur ohne Beleg
+              </label>
+              {(suche.trim() || sortierung || konto || nurOhneBeleg) && (
+                <button type="button" className="secondary kompakt-knopf" onClick={() => { setSortierung(null); setSuche(""); setKonto(""); setNurOhneBeleg(false); setAnker(-1); }}>
                   Filter leeren
                 </button>
               )}
