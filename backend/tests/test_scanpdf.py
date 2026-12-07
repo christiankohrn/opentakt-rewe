@@ -1,6 +1,10 @@
-import pymupdf
+import io
+import os
 
-from app.scanpdf import scan_pdf_verkleinern
+import pymupdf
+from PIL import Image
+
+from app.scanpdf import foto_verkleinern, scan_pdf_verkleinern
 
 
 def _png_seite(mit_text: bool) -> bytes:
@@ -39,3 +43,24 @@ def test_foto_pdf_wird_kleiner_und_bleibt_lesbar():
 def test_text_pdf_mit_bild_bleibt_unveraendert():
     original = _png_seite(True)
     assert scan_pdf_verkleinern(original) == original
+
+
+def test_grosses_foto_wird_kleiner():
+    bild = Image.frombytes("RGB", (1800, 3200), os.urandom(1800 * 3200 * 3))
+    puffer = io.BytesIO()
+    bild.save(puffer, format="JPEG", quality=95)
+    original = puffer.getvalue()
+    assert len(original) > 400_000
+    name, neu = foto_verkleinern("20261127_091958.jpg", original)
+    assert name == "20261127_091958.jpg"
+    assert len(neu) < len(original) // 2
+    wieder = Image.open(io.BytesIO(neu))
+    assert max(wieder.size) <= 2400
+    assert wieder.format == "JPEG"
+
+
+def test_kleines_foto_bleibt_unveraendert():
+    puffer = io.BytesIO()
+    Image.new("RGB", (400, 200), "white").save(puffer, format="JPEG", quality=85)
+    original = puffer.getvalue()
+    assert foto_verkleinern("bon.jpg", original) == ("bon.jpg", original)
