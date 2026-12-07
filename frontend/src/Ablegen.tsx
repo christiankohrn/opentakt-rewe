@@ -16,6 +16,28 @@ type Erkannt = {
 
 const DATEI_ACCEPT = "image/*,application/pdf,.csv,.xml,.sta,.mt940,.txt";
 
+export type KiAustausch = {
+  modell: string;
+  anfrage: string;
+  bild: string;
+  antwort: string;
+};
+
+export function KiAustauschDetails({ austausch }: { austausch: KiAustausch | null }) {
+  if (!austausch) return null;
+  return (
+    <details className="ki-austausch">
+      <summary>Austausch mit dem Modellanbieter</summary>
+      {austausch.modell ? <p className="hinweis">Modell: {austausch.modell}</p> : null}
+      <p className="hinweis">Anfrage</p>
+      <pre className="pruefung">{austausch.anfrage}</pre>
+      {austausch.bild ? <p className="hinweis">{austausch.bild}</p> : null}
+      <p className="hinweis">Antwort</p>
+      <pre className="pruefung">{austausch.antwort}</pre>
+    </details>
+  );
+}
+
 export function AblegenModal({
   warteschlange,
   gesamt,
@@ -42,6 +64,8 @@ export function AblegenModal({
   const [datum, setDatum] = useState("");
   const [nummer, setNummer] = useState("");
   const [laedt, setLaedt] = useState(false);
+  const [kiLaeuft, setKiLaeuft] = useState(false);
+  const [kiAustausch, setKiAustausch] = useState<KiAustausch | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const anfrage = useRef(0);
 
@@ -50,6 +74,7 @@ export function AblegenModal({
   }, [kategorien, quelle]);
 
   useEffect(() => {
+    setKiAustausch(null);
     if (datei) {
       dialog.current?.focus();
       void erkennen(datei);
@@ -80,24 +105,26 @@ export function AblegenModal({
   }
 
   async function verfeinern() {
-    if (!datei) return;
-    setLaedt(true);
+    if (!datei || laedt || kiLaeuft) return;
+    setKiLaeuft(true);
+    setKiAustausch(null);
     try {
-      const daten = await dateiSenden<Erkannt>("/api/belege/ki", datei, {});
+      const daten = await dateiSenden<Erkannt & { austausch?: KiAustausch }>("/api/belege/ki", datei, {});
       if (daten.partner) setPartner(daten.partner);
       if (daten.betrag) setBetrag(betragEingabe(daten.betrag));
       if (daten.datum) setDatum(daten.datum);
       if (daten.rechnungsnummer) setNummer(daten.rechnungsnummer);
+      setKiAustausch(daten.austausch || null);
       onFehler("");
     } catch (exc) {
       onFehler(exc instanceof ApiFehler ? exc.message : "KI nicht erreichbar.");
     } finally {
-      setLaedt(false);
+      setKiLaeuft(false);
     }
   }
 
   async function speichern() {
-    if (!datei || !quelle || laedt) return;
+    if (!datei || !quelle || laedt || kiLaeuft) return;
     setLaedt(true);
     const felder: Record<string, string> = { art, quelle };
     if (art === "beleg") {
@@ -176,18 +203,21 @@ export function AblegenModal({
               </div>
             )}
             <div className="actions" style={{ marginTop: "0.8rem" }}>
-              <button type="button" disabled={!datei || !quelle || laedt} onClick={() => void speichern()}>
+              <button type="button" disabled={!datei || !quelle || laedt || kiLaeuft} onClick={() => void speichern()}>
                 {hatWeitere ? `Importieren & weiter (${warteschlange.length - 1})` : "Importieren"}
               </button>
               {art === "beleg" && (
-                <button type="button" className="secondary" disabled={laedt} onClick={() => void verfeinern()}>Mit KI verfeinern</button>
+                <button type="button" className={kiLaeuft ? "secondary arbeitet" : "secondary"} disabled={laedt || kiLaeuft} aria-busy={kiLaeuft} onClick={() => void verfeinern()}>
+                  {kiLaeuft ? "KI arbeitet …" : "Mit KI verfeinern"}
+                </button>
               )}
               {hatWeitere && (
-                <button type="button" className="secondary" disabled={laedt} onClick={onUeberspringen}>
+                <button type="button" className="secondary" disabled={laedt || kiLaeuft} onClick={onUeberspringen}>
                   Überspringen
                 </button>
               )}
             </div>
+            <KiAustauschDetails austausch={kiAustausch} />
           </div>
           <div className="ablage-vorschau">
             <LokaleDateiVorschau datei={datei} />

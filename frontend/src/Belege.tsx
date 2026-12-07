@@ -1,6 +1,6 @@
-import { useEffect, useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import { ApiFehler, api, betragEingabe, datumDE, geld, hatExterneDateien } from "./api";
-import { AblegenModal, DateiImportKnopf } from "./Ablegen";
+import { AblegenModal, DateiImportKnopf, KiAustauschDetails, type KiAustausch } from "./Ablegen";
 import { KontoFilter, useKategorien } from "./konten";
 import { DatenListe, zeilenWahl, type Sortierung } from "./liste";
 import { LinkIntern, gehe } from "./nav";
@@ -78,6 +78,10 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
   const [nummer, setNummer] = useState("");
   const [belegKonto, setBelegKonto] = useState("");
   const [bearbeitung, setBearbeitung] = useState(false);
+  const [kiLaeuft, setKiLaeuft] = useState(false);
+  const [kiAustausch, setKiAustausch] = useState<KiAustausch | null>(null);
+  const belegGezeigt = useRef(belegId);
+  belegGezeigt.current = belegId;
   const [meldung, setMeldung] = useState("");
   const [menu, setMenu] = useState<{ x: number; y: number; ids: number[]; aktuell: string } | null>(null);
 
@@ -107,6 +111,11 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
   }, [belegId]);
 
   const aktiv = liste.find((beleg) => beleg.beleg_id === belegId) || null;
+  useEffect(() => {
+    setKiLaeuft(false);
+    setKiAustausch(null);
+  }, [belegId]);
+
   useEffect(() => {
     setPartner(aktiv?.partner || "");
     setBetrag(betragEingabe(aktiv?.betrag));
@@ -215,16 +224,24 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
   }
 
   async function verfeinern() {
-    if (!aktiv) return;
+    if (!aktiv || kiLaeuft) return;
+    const ziel = aktiv.beleg_id;
+    setKiLaeuft(true);
+    setKiAustausch(null);
     try {
-      const daten = await api<{ partner: string; betrag: string; datum: string; rechnungsnummer: string }>("/api/belege/" + aktiv.beleg_id + "/ki", { method: "POST" });
+      const daten = await api<{ partner: string; betrag: string; datum: string; rechnungsnummer: string; austausch?: KiAustausch }>("/api/belege/" + ziel + "/ki", { method: "POST" });
+      if (belegGezeigt.current !== ziel) return;
       if (daten.partner) setPartner(daten.partner);
       if (daten.betrag) setBetrag(betragEingabe(daten.betrag));
       if (daten.datum) setDatum(daten.datum);
       if (daten.rechnungsnummer) setNummer(daten.rechnungsnummer);
+      setKiAustausch(daten.austausch || null);
       onFehler("");
     } catch (exc) {
+      if (belegGezeigt.current !== ziel) return;
       onFehler(exc instanceof ApiFehler ? exc.message : "KI nicht erreichbar.");
+    } finally {
+      if (belegGezeigt.current === ziel) setKiLaeuft(false);
     }
   }
 
@@ -486,13 +503,16 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
       </div>
       {aktiv.pruefung && <pre className="pruefung">{aktiv.pruefung}</pre>}
       <div className="actions" style={{ marginTop: "0.85rem" }}>
-        <button type="button" onClick={() => void speichern(true)}>Speichern & weiter</button>
-        <button type="button" className="secondary" onClick={() => void speichern(false)}>Speichern</button>
-        <button type="button" className="secondary" onClick={() => void verfeinern()}>Mit KI verfeinern</button>
+        <button type="button" disabled={kiLaeuft} onClick={() => void speichern(true)}>Speichern & weiter</button>
+        <button type="button" className="secondary" disabled={kiLaeuft} onClick={() => void speichern(false)}>Speichern</button>
+        <button type="button" className={kiLaeuft ? "secondary arbeitet" : "secondary"} disabled={kiLaeuft} aria-busy={kiLaeuft} onClick={() => void verfeinern()}>
+          {kiLaeuft ? "KI arbeitet …" : "Mit KI verfeinern"}
+        </button>
         <button type="button" className="secondary nur-desktop-inline" onClick={() => void belegeAnDatevSenden([aktiv.beleg_id], belegKonto || aktiv.quelle)}>
           An DATEV
         </button>
       </div>
+      <KiAustauschDetails austausch={kiAustausch} />
     </div>
   );
 
