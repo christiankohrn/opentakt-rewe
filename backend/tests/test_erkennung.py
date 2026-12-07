@@ -242,6 +242,27 @@ def test_ki_ergaenzt_nur_gefuellte_felder(monkeypatch):
     assert ergebnis["betrag"] == "19.00"
     assert ergebnis["datum"] == "2026-10-20"
     assert ergebnis["rechnungsnummer"] == "R-1"
+    assert "Beleg" in ergebnis["austausch"]["anfrage"]
+    assert ergebnis["austausch"]["antwort"].startswith("{")
+
+
+def test_ki_austausch_behaelt_unlesbare_antwort_und_keine_bilddaten(monkeypatch):
+    gesehen: dict = {}
+
+    def fake(eingabe):
+        gesehen["eingabe"] = eingabe
+        return "kein json"
+
+    monkeypatch.setattr("app.azure_ki._aufruf", fake)
+    basis = {"partner": "Bleibt", "betrag": "", "datum": "", "rechnungsnummer": ""}
+    inhalt = b"\xff\xd8\xff" + b"x" * 4000
+    ergebnis = verfeinern("", basis, inhalt=inhalt, dateiname="foto.jpg")
+    assert ergebnis["partner"] == "Bleibt"
+    assert isinstance(gesehen["eingabe"], list)
+    assert "base64" not in ergebnis["austausch"]["anfrage"]
+    assert "base64" not in ergebnis["austausch"]["bild"]
+    assert "Bild" in ergebnis["austausch"]["bild"]
+    assert ergebnis["austausch"]["antwort"] == "kein json"
 
 
 def test_partner_lernt_muster_und_konto_zuordnung(session):

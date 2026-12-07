@@ -111,6 +111,7 @@ button.secondary, a.secondary {
 
 button.danger { background: var(--danger); color: #fff; }
 button:disabled { opacity: 0.5; cursor: default; }
+button.arbeitet:disabled { opacity: 1; cursor: progress; }
 
 button.kompakt-knopf, a.kompakt-knopf {
   padding: 0.34rem 0.65rem;
@@ -622,6 +623,9 @@ tr.aktiv { background: var(--row-selected) !important; outline: 1px solid var(--
 .offen-banner { background: var(--row-overdue); padding: 0.7rem 0.9rem; border-radius: 8px; font-weight: 600; }
 .ohne-karte { outline: 2px solid var(--danger); }
 .pruefung { white-space: pre-wrap; background: var(--warn-bg); padding: 0.6rem; border-radius: 6px; font-size: 0.82rem; overflow-x: auto; }
+details.ki-austausch { margin-top: 0.75rem; }
+details.ki-austausch summary { cursor: pointer; font-weight: 500; }
+details.ki-austausch pre { max-height: 18rem; overflow-y: auto; }
 
 .fehler { color: var(--danger); margin: 0.35rem 0; font-size: 0.9rem; }
 .fehler-banner {

@@ -164,6 +164,16 @@ def azure_testen() -> dict:
     return {"ok": True, "status": status, "antwort": kurz}
 
 
+def _bild_notiz(data_url: str) -> str:
+    """Kurzbeschreibung, ohne die Bilddaten selbst."""
+    kopf, _, daten = data_url.partition(",")
+    art = "Bild"
+    if kopf.startswith("data:"):
+        art = kopf[5:].split(";", 1)[0] or art
+    kb = max(1, (len(daten) * 3 // 4) // 1024)
+    return f"Zusätzlich ein Bild mitgeschickt ({art}, etwa {kb} KB)."
+
+
 def verfeinern(text: str, basis: dict, inhalt: bytes | None = None, dateiname: str = "") -> dict:
     """Ergänzt die programmatische Erkennung. Leere Felder bleiben beim Programm."""
     prompt = (
@@ -171,14 +181,16 @@ def verfeinern(text: str, basis: dict, inhalt: bytes | None = None, dateiname: s
         "{\"partner\",\"betrag\",\"datum\",\"rechnungsnummer\"}. "
         "Betrag als 0.00, Datum als JJJJ-MM-TT. Unbekanntes Feld leer lassen. "
         "Die programmatische Erkennung ist: "
-        + json.dumps(basis, ensure_ascii=False)
+        + json.dumps({k: v for k, v in basis.items() if k != "austausch"}, ensure_ascii=False)
         + "\n\nBeleg:\n"
         + (text or "")[:8000]
     )
     eingabe: str | list = prompt
+    bild = ""
     if not (text or "").strip() and inhalt:
         bild_url = _bild_data_url(inhalt, dateiname)
         if bild_url:
+            bild = _bild_notiz(bild_url)
             eingabe = [
                 {
                     "role": "user",
@@ -189,15 +201,21 @@ def verfeinern(text: str, basis: dict, inhalt: bytes | None = None, dateiname: s
                 }
             ]
     antwort = _aufruf(eingabe)
+    ergebnis = dict(basis)
+    ergebnis["austausch"] = {
+        "modell": get_settings().azure_deployment,
+        "anfrage": prompt,
+        "bild": bild,
+        "antwort": antwort,
+    }
     anfang = antwort.find("{")
     ende = antwort.rfind("}")
     if anfang < 0 or ende < anfang:
-        return basis
+        return ergebnis
     try:
         roh = json.loads(antwort[anfang:ende + 1])
     except json.JSONDecodeError:
-        return basis
-    ergebnis = dict(basis)
+        return ergebnis
     for feld in ("partner", "betrag", "datum", "rechnungsnummer"):
         wert = roh.get(feld)
         if isinstance(wert, str) and wert.strip():
