@@ -1,9 +1,9 @@
 """Große Foto-Belege verkleinern.
 
 Handy-Scans legen den Beleg oft als großes PNG in eine A4-Seite oder
-schicken das Foto selbst als Anhang. Text-PDFs und Dateien mit Anhang
-(zum Beispiel eine eingebettete E-Rechnung) bleiben unberührt. Kleine
-Bilder ebenfalls.
+schicken das Foto selbst als Anhang. JPEG wird anschließend ein PDF,
+weil der Steuerberater-Versand PDF und TIFF annimmt. Text-PDFs und
+Dateien mit Anhang bleiben unberührt. Kleine Bilder ebenfalls.
 """
 
 import io
@@ -72,6 +72,40 @@ def foto_verkleinern(dateiname: str, inhalt: bytes) -> tuple[str, bytes]:
     if not neu or len(neu) >= len(inhalt):
         return dateiname, inhalt
     return str(Path(dateiname).with_suffix(".jpg")), neu
+
+
+def jpg_als_pdf(dateiname: str, inhalt: bytes) -> tuple[str, bytes]:
+    """JPEG-Beleg als einseitiges PDF. TIFF und andere Formate bleiben."""
+    endung = Path(dateiname or "").suffix.lower()
+    if endung not in {".jpg", ".jpeg"}:
+        return dateiname, inhalt
+    try:
+        from PIL import Image, ImageOps
+
+        bild = Image.open(io.BytesIO(inhalt))
+        if (bild.format or "").upper() not in {"JPEG", "MPO"}:
+            return dateiname, inhalt
+        orientierung = bild.getexif().get(274, 1)
+        if orientierung not in (0, 1):
+            bild = ImageOps.exif_transpose(bild)
+            if bild.mode not in {"RGB", "L"}:
+                bild = bild.convert("RGB")
+            puffer = io.BytesIO()
+            bild.save(puffer, format="JPEG", quality=_FOTO_QUALITAET, optimize=True)
+            strom = puffer.getvalue()
+        else:
+            strom = inhalt
+        breite, hoehe = bild.size
+        doc = pymupdf.open()
+        seite = doc.new_page(width=max(1, breite * 72 / 150), height=max(1, hoehe * 72 / 150))
+        seite.insert_image(seite.rect, stream=strom)
+        neu = doc.tobytes(garbage=4, deflate=True)
+        doc.close()
+    except Exception:
+        return dateiname, inhalt
+    if not neu.startswith(b"%PDF"):
+        return dateiname, inhalt
+    return str(Path(dateiname).with_suffix(".pdf")), neu
 
 
 def _hat_grosses_bild(doc: pymupdf.Document) -> bool:
