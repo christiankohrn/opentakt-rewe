@@ -4,7 +4,7 @@ import os
 import pymupdf
 from PIL import Image
 
-from app.scanpdf import foto_verkleinern, scan_pdf_verkleinern
+from app.scanpdf import foto_verkleinern, jpg_als_pdf, scan_pdf_verkleinern
 
 
 def _png_seite(mit_text: bool) -> bytes:
@@ -64,3 +64,21 @@ def test_kleines_foto_bleibt_unveraendert():
     Image.new("RGB", (400, 200), "white").save(puffer, format="JPEG", quality=85)
     original = puffer.getvalue()
     assert foto_verkleinern("bon.jpg", original) == ("bon.jpg", original)
+
+
+def test_jpg_wird_pdf_tiff_bleibt():
+    puffer = io.BytesIO()
+    Image.new("RGB", (80, 200), (180, 40, 40)).save(puffer, format="JPEG", quality=85)
+    name, neu = jpg_als_pdf("20261127_091958.jpg", puffer.getvalue())
+    assert name == "20261127_091958.pdf"
+    assert neu.startswith(b"%PDF")
+    doc = pymupdf.open(stream=neu, filetype="pdf")
+    try:
+        assert len(doc) == 1
+        assert doc[0].get_images()
+    finally:
+        doc.close()
+    tiff = io.BytesIO()
+    Image.new("RGB", (40, 40), "white").save(tiff, format="TIFF")
+    original = tiff.getvalue()
+    assert jpg_als_pdf("scan.tif", original) == ("scan.tif", original)

@@ -95,12 +95,13 @@ def importiere(session: Session, dateiname: str, inhalt: bytes, art: str, quelle
         raise ValueError(f"Unbekannte Art {art}.")
     if not _quelle_gueltig(session, quelle):
         raise ValueError(f"Unbekannte Quelle {quelle}.")
-    from app.scanpdf import foto_verkleinern, scan_pdf_verkleinern
+    from app.scanpdf import foto_verkleinern, jpg_als_pdf, scan_pdf_verkleinern
 
     if dateiname.lower().endswith(".pdf"):
         inhalt = scan_pdf_verkleinern(inhalt)
     else:
         dateiname, inhalt = foto_verkleinern(dateiname, inhalt)
+        dateiname, inhalt = jpg_als_pdf(dateiname, inhalt)
     digest = hashlib.sha256(inhalt).hexdigest()
     vorhanden = session.scalar(select(Beleg).where(Beleg.sha256 == digest))
     if vorhanden is not None:
