@@ -221,7 +221,10 @@ def parse_amex(inhalt: bytes) -> list[dict]:
             )
             offen = True
         elif offen and bewegungen:
-            if re.fullmatch(r"[\d.,\s+-]{3,40}", zeile) or re.search(
+            # Amex druckt "GUTSCHRIFT" in die Zeile unter dem Betrag, nicht in die Beschreibung.
+            if re.search(r"\bGUTSCHRIFT\s*$", zeile, re.I):
+                bewegungen[-1]["betrag"] = abs(bewegungen[-1]["betrag"])
+            elif re.fullmatch(r"[\d.,\s+-]{3,40}", zeile) or re.search(
                 r"\b(?:US Dollars|USD|GBP|CHF|Referenzwechselkurs)\b", zeile, re.I
             ):
                 bisher = bewegungen[-1]["zweck"]

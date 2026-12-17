@@ -1319,6 +1319,18 @@ def email_export_ausfuehren(
                 for link in session.scalars(select(BewegungBeleg).where(BewegungBeleg.bewegung_id == bew.bewegung_id)):
                     if link.beleg_id in alle_belege:
                         ziel_konto_je_beleg.setdefault(link.beleg_id, bew.quelle)
+            # Belege, die erst nach der Lieferung ihres Umsatzes zugeordnet wurden, fehlen oben.
+            offene_ids = [bid for bid, b in alle_belege.items() if b.datev_gesendet is None]
+            if offene_ids:
+                direkt = select(Bewegung.beleg_id, Bewegung.quelle).where(Bewegung.beleg_id.in_(offene_ids))
+                verknuepft = (
+                    select(BewegungBeleg.beleg_id, Bewegung.quelle)
+                    .join(Bewegung, Bewegung.bewegung_id == BewegungBeleg.bewegung_id)
+                    .where(BewegungBeleg.beleg_id.in_(offene_ids))
+                )
+                for bid, quelle in [*session.execute(direkt), *session.execute(verknuepft)]:
+                    if not konto or quelle == konto:
+                        ziel_konto_je_beleg.setdefault(bid, quelle)
             for beleg in alle_belege.values():
                 if konto and beleg.quelle != konto and beleg.beleg_id not in ziel_konto_je_beleg:
                     continue

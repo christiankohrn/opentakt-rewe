@@ -707,3 +707,53 @@ def test_weiterverarbeitung_9226961_und_email_export_und_schluessel_rename(sessi
     assert erg_2["emails_gesendet"] == 2
     assert len(gesendete_mails) == 2
     assert len(gesendete_sammel) == 2
+
+
+def test_amex_gutschrift_unter_dem_betrag_ist_positiv(monkeypatch):
+    from app import auszuege
+
+    zeilen = [
+        "Abrechnungszeitraum vom 03.11.26 bis 02.12.26",
+        "13.11 13.11 AMZN MKTP DE AMZN.COM/BILL 27,99",
+        "GUTSCHRIFT",
+        "13.11 13.11 CBA*CLEVERBRIDGE AG 492212224545 5,49",
+        "30.11 30.11 ZAHLUNG/ÜBERWEISUNG ERHALTEN BESTEN DANK 1.454,99",
+        "Karten-Nr. xxxx-xxxxxx-00000 GUTSCHRIFT",
+    ]
+    monkeypatch.setattr(auszuege, "pdf_zeilen", lambda _inhalt: zeilen)
+    umsaetze = auszuege.parse_amex(b"")
+    assert [u["betrag"] for u in umsaetze] == [Decimal("27.99"), Decimal("-5.49"), Decimal("1454.99")]
+
+
+def test_email_export_sendet_beleg_eines_schon_gelieferten_umsatzes(session, tmp_path, monkeypatch):
+    from datetime import datetime
+
+    from app.belege import email_export_ausfuehren
+    from app.kategorien import kategorie_anlegen
+
+    kategorie_anlegen(session, "Amex", "amex2", "amex@uploadmail.datev.de")
+    (tmp_path / "spaet.pdf").write_bytes(b"%PDF-1.4\nTest")
+    beleg = Beleg(
+        sha256="spaet", dateiname="spaet.pdf", art="beleg", quelle="eingang", betrag=Decimal("363.10"),
+        datum=date(2026, 12, 9), partner="ALSO", text_auszug="", pruefung="", datei="spaet.pdf",
+        erstellt=datetime(2026, 12, 10),
+    )
+    session.add(beleg)
+    session.flush()
+    session.add(Bewegung(
+        quelle="amex2", datum=date(2026, 11, 14), betrag=Decimal("-363.10"), waehrung="EUR",
+        gegenpartei="PAYPAL *ALSO", zweck="", fingerabdruck="spaet-1", beleg_id=beleg.beleg_id,
+        datev_geliefert=datetime(2026, 12, 8),
+    ))
+    session.flush()
+    gesendet: list[str] = []
+    monkeypatch.setattr(
+        "app.belege.senden_datei",
+        lambda empfaenger, betreff_text, dateiname, inhalt, text="", html="": gesendet.append(empfaenger),
+    )
+    monkeypatch.setattr("app.belege.senden_dateien", lambda *a, **k: None)
+
+    email_export_ausfuehren(session, konto="amex2", nur_ungeliefert=True)
+
+    assert gesendet == ["amex@uploadmail.datev.de"]
+    assert beleg.datev_gesendet is not None
