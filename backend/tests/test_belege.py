@@ -757,3 +757,28 @@ def test_email_export_sendet_beleg_eines_schon_gelieferten_umsatzes(session, tmp
 
     assert gesendet == ["amex@uploadmail.datev.de"]
     assert beleg.datev_gesendet is not None
+
+
+@pytest.mark.parametrize("ablage, erwartet", [("eingang", "amex"), ("scan", "amex"), ("ausgang", "ausgang"), ("n26", "n26")])
+def test_zugeordneter_beleg_uebernimmt_kontoart(session, ablage, erwartet):
+    from datetime import datetime
+
+    from app.belege import _haengen, setze_belege
+
+    for nummer, zuordnen_mit in enumerate(("manuell", "automatisch")):
+        beleg = Beleg(
+            sha256=f"ka-{ablage}-{nummer}", dateiname="b.pdf", art="beleg", quelle=ablage, betrag=Decimal("1.65"),
+            datum=date(2026, 11, 17), partner="Lime", text_auszug="", pruefung="", datei="b.pdf",
+            erstellt=datetime(2026, 11, 17),
+        )
+        bewegung = Bewegung(
+            quelle="amex", datum=date(2026, 11, 17), betrag=Decimal("-1.65"), waehrung="EUR",
+            gegenpartei="PAYPAL *DE FAHRT", zweck="", fingerabdruck=f"ka-{ablage}-{nummer}",
+        )
+        session.add_all([beleg, bewegung])
+        session.flush()
+        if zuordnen_mit == "manuell":
+            setze_belege(session, bewegung.bewegung_id, [beleg.beleg_id])
+        else:
+            _haengen(session, bewegung, beleg, "automatisch")
+        assert beleg.quelle == erwartet

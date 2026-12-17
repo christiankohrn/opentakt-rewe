@@ -174,7 +174,17 @@ def _belegt(session: Session) -> set[int]:
     return ids
 
 
+# Ablagen ohne Kontobezug: ein zugeordneter Beleg wandert ins Konto seines Umsatzes.
+_NEUTRALE_ABLAGEN = {"eingang", "scan", "datei"}
+
+
+def _kontoart_uebernehmen(beleg: Beleg, bewegung: Bewegung) -> None:
+    if beleg.quelle in _NEUTRALE_ABLAGEN and bewegung.quelle:
+        beleg.quelle = bewegung.quelle
+
+
 def _haengen(session: Session, bewegung: Bewegung, beleg: Beleg, art: str) -> None:
+    _kontoart_uebernehmen(beleg, bewegung)
     if bewegung.beleg_id is None:
         bewegung.beleg_id = beleg.beleg_id
     bewegung.zuordnung = art
@@ -537,6 +547,7 @@ def setze_belege(session: Session, bewegung_id: int, beleg_ids: list[int]) -> Be
         if andere is not None or spalte is not None:
             loese_belege(session, [beleg_id])
         session.add(BewegungBeleg(bewegung_id=bewegung_id, beleg_id=beleg_id, zuordnung="manuell"))
+        _kontoart_uebernehmen(beleg, bewegung)
         gesehen.append(beleg_id)
         if bewegung.betrag > 0:
             _markiere_rechnung_bezahlt_fuer_beleg(session, beleg, bewegung)
