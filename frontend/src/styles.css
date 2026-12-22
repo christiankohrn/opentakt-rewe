@@ -631,6 +631,49 @@ details.ki-austausch { margin-top: 0.75rem; }
 details.ki-austausch summary { cursor: pointer; font-weight: 500; }
 details.ki-austausch pre { max-height: 18rem; overflow-y: auto; }
 
+.update-kopf { display: flex; gap: 0.8rem; align-items: flex-start; }
+.update-kopf h2, .update-kopf p { margin: 0; }
+.update-kopf .update-nachricht {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: 0.25rem;
+  font-size: 0.9rem;
+}
+.update-zeichen {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  background: var(--row-selected);
+  color: var(--primary);
+}
+.update-zeichen svg { width: 1.25rem; height: 1.25rem; }
+.update-zeichen.gut { background: var(--ok-bg); color: var(--ok); }
+.update-zeichen.fehler { background: var(--danger-bg); color: var(--danger); margin: 0; }
+.update-zeichen.neutral { background: var(--btn-secondary-bg); color: var(--muted); }
+.update-kreisel {
+  width: 1.25rem;
+  height: 1.25rem;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: update-drehen 1s linear infinite;
+}
+@keyframes update-drehen { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .update-kreisel { animation: none; } }
+.update-karte .actions, .update-protokoll { margin: 0.9rem 0; }
+.update-karte summary { cursor: pointer; color: var(--muted); font-size: 0.9rem; }
+.update-karte pre { max-height: 12rem; overflow-y: auto; }
+.update-details { border-top: 1px solid var(--line); padding-top: 0.7rem; margin-top: 0.9rem; }
+.update-details dl { display: grid; grid-template-columns: auto 1fr; gap: 0.25rem 1rem; margin: 0.5rem 0 0; font-size: 0.9rem; }
+.update-details dt { color: var(--muted); }
+.update-details dd { margin: 0; overflow-wrap: anywhere; }
+
 .fehler { color: var(--danger); margin: 0.35rem 0; font-size: 0.9rem; }
 .fehler-banner {
   display: flex;

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiFehler, api } from "./api";
 import { BenutzerSeite, type Benutzer } from "./Benutzer";
+import { IconAchtung, IconHaken, IconHerunterladen, IconInfo } from "./icons";
 import type { Kategorie } from "./konten";
 
 type Smtp = {
@@ -123,246 +124,236 @@ function datumZeit(wert: string | null | undefined) {
   return Number.isNaN(d.getTime()) ? wert : d.toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });
 }
 
-function vergleichText(stand: UpdateStand): string {
-  if (!stand.remote) return "Noch nicht geprüft.";
+type UpdatePhase = "ruhig" | "aktualisiert" | "verbindet" | "laedt";
+type UpdateTon = "gut" | "neu" | "laeuft" | "fehler" | "neutral";
+
+const UPDATE_ABFRAGE_MS = 3000;
+const UPDATE_ABFRAGEN_MAX = 240;
+
+/** Ein Zustand, eine Überschrift. Alles Weitere steht unter Details. */
+function updateAnsicht(stand: UpdateStand, phase: UpdatePhase): { ton: UpdateTon; titel: string; text: string } {
+  if (phase === "laedt") return { ton: "gut", titel: "Update fertig", text: "Die Seite lädt neu …" };
+  if (phase === "verbindet") {
+    return { ton: "laeuft", titel: "Dienst startet neu", text: "Die Seite lädt danach von selbst neu." };
+  }
+  if (phase === "aktualisiert" || stand.update.zustand === "running") {
+    return { ton: "laeuft", titel: "Update läuft", text: "Das dauert ein paar Minuten. Die Seite lädt danach von selbst neu." };
+  }
+  if (stand.update.zustand === "failed") {
+    return { ton: "fehler", titel: "Update fehlgeschlagen", text: stand.update.fehler || "Der Grund steht im Protokoll." };
+  }
+  if (!stand.remote) {
+    return stand.update.zustand === "done"
+      ? { ton: "gut", titel: "Update installiert", text: `Fertig: ${datumZeit(stand.update.beendet_am)}` }
+      : { ton: "neutral", titel: "Noch nicht geprüft", text: "Prüfen zeigt, ob es ein Update gibt." };
+  }
   switch (stand.vergleich) {
     case "aktuell":
-      return "Auf dem neuesten Stand.";
+      return { ton: "gut", titel: "Auf dem neuesten Stand", text: `Zuletzt geprüft: ${datumZeit(stand.letzte_pruefung)}` };
     case "dahinter":
-      return stand.dahinter ? `${stand.dahinter} Commits dahinter.` : "Neuere Version verfügbar.";
+      return {
+        ton: "neu",
+        titel: "Update verfügbar",
+        text: stand.dahinter === 1 ? "1 neue Änderung" : stand.dahinter ? `${stand.dahinter} neue Änderungen` : "Es gibt einen neueren Stand.",
+      };
     case "voraus":
-      return "Installierter Stand ist neuer als GitHub.";
+      return { ton: "neutral", titel: "Neuer als GitHub", text: "Der installierte Stand liegt noch nicht auf GitHub." };
     case "abgewichen":
-      return stand.dahinter ? `Abgewichen, ${stand.dahinter} Commits dahinter.` : "Abgewichen.";
+      return { ton: "neutral", titel: "Abweichender Stand", text: "Der installierte Stand liegt so nicht auf GitHub." };
     default:
-      return "Vergleich unbekannt.";
+      return { ton: "neutral", titel: "Installierter Stand unbekannt", text: "Ein Update bringt den Server auf den neuesten Stand." };
   }
+}
+
+function UpdateZeichen({ ton }: { ton: UpdateTon }) {
+  return (
+    <span className={`update-zeichen ${ton}`}>
+      {ton === "laeuft" ? (
+        <span className="update-kreisel" aria-hidden />
+      ) : ton === "gut" ? (
+        <IconHaken />
+      ) : ton === "neu" ? (
+        <IconHerunterladen />
+      ) : ton === "fehler" ? (
+        <IconAchtung />
+      ) : (
+        <IconInfo />
+      )}
+    </span>
+  );
 }
 
 function UpdateKarte() {
   const [stand, setStand] = useState<UpdateStand | null>(null);
-  const [meldung, setMeldung] = useState("");
   const [fehler, setFehler] = useState("");
-  const [beschaeftigt, setBeschaeftigt] = useState(false);
-  const [bereit, setBereit] = useState(false);
-  const [phase, setPhase] = useState<"ruhig" | "aktualisiert" | "verbindet">("ruhig");
-  const zeitgeber = useRef<number | null>(null);
-
-  function abfrageStoppen() {
-    if (zeitgeber.current !== null) {
-      window.clearInterval(zeitgeber.current);
-      zeitgeber.current = null;
-    }
-  }
+  const [prueft, setPrueft] = useState(false);
+  const [phase, setPhase] = useState<UpdatePhase>("ruhig");
+  const zeitgeber = useRef<number | undefined>(undefined);
+  const aktiv = useRef(true);
 
   useEffect(() => {
+    aktiv.current = true;
     api<UpdateStand>("/api/update/status")
-      .then(setStand)
-      .catch(() => setFehler("Update-Status konnte nicht geladen werden."))
-      .finally(() => setBereit(true));
+      .then((neu) => {
+        if (!aktiv.current) return;
+        setStand(neu);
+        if (neu.update.zustand === "running") aufUpdateWarten();
+      })
+      .catch(() => setFehler("Update-Status konnte nicht geladen werden."));
     return () => {
-      if (zeitgeber.current !== null) window.clearInterval(zeitgeber.current);
+      aktiv.current = false;
+      window.clearTimeout(zeitgeber.current);
     };
   }, []);
 
-  function verbindungAbfragen() {
-    abfrageStoppen();
+  /** Fragt bis zum Ende des Updates nach. Fehler sind dabei normal: Der Dienst startet zwischendurch neu. */
+  function aufUpdateWarten() {
     let versuche = 0;
-    zeitgeber.current = window.setInterval(() => {
-      void (async () => {
-        versuche += 1;
-        try {
-          await api<{ ok: boolean }>("/api/health");
-          abfrageStoppen();
-          try {
-            setStand(await api<UpdateStand>("/api/update/status"));
-          } catch {
-            /* Status folgt beim nächsten Laden */
-          }
-          setPhase("ruhig");
-          setBeschaeftigt(false);
-          setMeldung("Dienst ist wieder da.");
-        } catch {
-          if (versuche > 120) {
-            abfrageStoppen();
-            setPhase("ruhig");
-            setBeschaeftigt(false);
-            setFehler("Der Dienst meldet sich nicht zurück. Server prüfen.");
-          }
-        }
-      })();
-    }, 3000);
-  }
-
-  function statusAbfragen() {
-    abfrageStoppen();
-    let versuche = 0;
-    zeitgeber.current = window.setInterval(() => {
-      void (async () => {
-        versuche += 1;
-        try {
-          const neu = await api<UpdateStand>("/api/update/status");
-          setStand(neu);
-          if (neu.update.zustand !== "running") {
-            abfrageStoppen();
-            setPhase("ruhig");
-            setBeschaeftigt(false);
-            if (neu.update.zustand === "done") {
-              setMeldung("Update fertig. Seite lädt neu …");
-              window.setTimeout(() => window.location.reload(), 2500);
-            } else if (neu.update.zustand === "failed") {
-              setFehler(neu.update.fehler || "Update fehlgeschlagen.");
-            }
-          }
-        } catch {
-          abfrageStoppen();
-          setPhase("verbindet");
-          verbindungAbfragen();
+    setPhase("aktualisiert");
+    async function abfragen() {
+      versuche += 1;
+      try {
+        const neu = await api<UpdateStand>("/api/update/status");
+        if (!aktiv.current) return;
+        setStand(neu);
+        if (neu.update.zustand === "done") {
+          setPhase("laedt");
+          zeitgeber.current = window.setTimeout(() => window.location.reload(), 1500);
           return;
         }
-        if (versuche > 120) {
-          abfrageStoppen();
+        if (neu.update.zustand !== "running") {
           setPhase("ruhig");
-          setBeschaeftigt(false);
-          setFehler("Update dauert ungewöhnlich lange. Status später erneut laden.");
+          return;
         }
-      })();
-    }, 3000);
+      } catch {
+        if (!aktiv.current) return;
+        setPhase("verbindet");
+      }
+      if (versuche >= UPDATE_ABFRAGEN_MAX) {
+        setPhase("ruhig");
+        setFehler("Das Update dauert ungewöhnlich lange. Bitte den Server prüfen.");
+        return;
+      }
+      zeitgeber.current = window.setTimeout(() => void abfragen(), UPDATE_ABFRAGE_MS);
+    }
+    zeitgeber.current = window.setTimeout(() => void abfragen(), UPDATE_ABFRAGE_MS);
   }
 
   async function pruefen() {
-    setMeldung("");
     setFehler("");
-    setBeschaeftigt(true);
+    setPrueft(true);
     try {
       setStand(await api<UpdateStand>("/api/update/check", { method: "POST" }));
-      setMeldung("Stand abgefragt.");
     } catch (exc) {
-      setFehler(exc instanceof ApiFehler ? exc.message : "Fehler");
+      setFehler(exc instanceof ApiFehler ? exc.message : "Prüfen hat nicht geklappt.");
     } finally {
-      setBeschaeftigt(false);
+      setPrueft(false);
     }
   }
+
+  if (!stand) {
+    return fehler ? <p className="fehler">{fehler}</p> : <p>Laden …</p>;
+  }
+
+  const ansicht = updateAnsicht(stand, phase);
+  const laeuft = phase !== "ruhig" || stand.update.zustand === "running";
+  const gescheitert = !laeuft && stand.update.zustand === "failed";
+  const darfInstallieren = stand.unterstuetzt && stand.remote !== null && (stand.vergleich !== "aktuell" || gescheitert);
+  // Bei eigenen Ständen wäre „Update“ falsch: GitHub ist dort nicht neuer.
+  const ersetzt = stand.vergleich === "voraus" || stand.vergleich === "abgewichen";
+  const protokoll = stand.update.protokoll ?? [];
 
   async function installieren() {
-    if (!window.confirm("Update jetzt installieren? Der Server holt den neuesten Stand von GitHub, sichert die Datenbank, baut neu und startet den Dienst. Die Oberfläche ist kurz nicht erreichbar.")) return;
-    setMeldung("");
+    const frage = ersetzt
+      ? "Stand von GitHub installieren? Der installierte Stand wird ersetzt. Die Datenbank wird vorher gesichert, die Oberfläche ist kurz nicht erreichbar."
+      : "Update installieren? Die Datenbank wird vorher gesichert. Die Oberfläche ist kurz nicht erreichbar.";
+    if (!window.confirm(frage)) return;
     setFehler("");
-    setBeschaeftigt(true);
     try {
-      const neu = await api<UpdateStand>("/api/update/apply", { method: "POST" });
-      setStand(neu);
-      setPhase("aktualisiert");
-      setMeldung("Update läuft …");
-      statusAbfragen();
+      setStand(await api<UpdateStand>("/api/update/apply", { method: "POST" }));
+      aufUpdateWarten();
     } catch (exc) {
-      setBeschaeftigt(false);
-      setFehler(exc instanceof ApiFehler ? exc.message : "Fehler");
+      setFehler(exc instanceof ApiFehler ? exc.message : "Update konnte nicht gestartet werden.");
     }
   }
 
-  if (!bereit || !stand) {
-    return (
-      <div>
-        <p className="hinweis">Update-Check und One-Button-Update, Quelle ist GitHub.</p>
-        {fehler ? <p className="fehler">{fehler}</p> : <p>Laden …</p>}
-      </div>
-    );
-  }
-
-  const laeuft = stand.update.zustand === "running" || phase !== "ruhig";
-  const darfInstallieren =
-    stand.unterstuetzt && !beschaeftigt && !laeuft && stand.vergleich !== "aktuell" && stand.remote !== null;
-  const protokoll = stand.update.protokoll ?? [];
-  const letzterLauf =
-    stand.update.zustand === "running"
-      ? "läuft …"
-      : stand.update.zustand === "done"
-        ? `fertig${stand.update.nach_commit ? ` (${stand.update.nach_commit})` : ""}`
-        : "fehlgeschlagen";
-
   return (
-    <div>
-      <p className="hinweis">
-        Quelle ist GitHub ({stand.quelle.repo}, Branch {stand.quelle.branch}). Prüfen fragt den neuesten Stand
-        ab, Installieren sichert die Datenbank, holt den Code, baut neu und startet den Dienst.
-      </p>
-      {fehler && <p className="fehler">{fehler}</p>}
-      {meldung && <p className="hinweis">{meldung}</p>}
-      <div className="card">
-        <h2>Stand</h2>
-        <table>
-          <tbody>
-            <tr>
-              <td>Installiert</td>
-              <td>
-                Version {stand.installiert.version}
-                {stand.installiert.commit_kurz ? ` (${stand.installiert.commit_kurz})` : " (unbekannt)"}
-              </td>
-            </tr>
-            {stand.installiert.commit_datum && (
-              <tr>
-                <td>Installierter Commit</td>
-                <td>{datumZeit(stand.installiert.commit_datum)}</td>
-              </tr>
-            )}
-            <tr>
-              <td>GitHub</td>
-              <td>
-                {stand.remote ? (
-                  <a href={stand.remote.url} target="_blank" rel="noreferrer">
-                    {stand.remote.commit_kurz}
-                  </a>
-                ) : (
-                  "—"
-                )}
-                {stand.remote?.datum ? ` · ${datumZeit(stand.remote.datum)}` : ""}
-              </td>
-            </tr>
-            {stand.remote?.nachricht && (
-              <tr>
-                <td>Neueste Änderung</td>
-                <td>{stand.remote.nachricht}</td>
-              </tr>
-            )}
-            <tr>
-              <td>Vergleich</td>
-              <td>{vergleichText(stand)}</td>
-            </tr>
-            <tr>
-              <td>Letzte Prüfung</td>
-              <td>{datumZeit(stand.letzte_pruefung)}</td>
-            </tr>
-            {stand.update.zustand !== "idle" && (
-              <tr>
-                <td>Letztes Update</td>
-                <td>
-                  {letzterLauf}
-                  {stand.update.beendet_am ? ` · ${datumZeit(stand.update.beendet_am)}` : ""}
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-        {!stand.unterstuetzt && stand.grund && <p className="hinweis">{stand.grund}</p>}
-        {phase === "verbindet" && <p className="hinweis">Dienst startet neu … Verbindung wird wieder aufgebaut.</p>}
-        {stand.update.zustand === "failed" && stand.update.fehler && <p className="fehler">{stand.update.fehler}</p>}
-        {stand.update.zustand === "failed" && protokoll.length > 0 && (
-          <details>
-            <summary>Protokoll der letzten Zeilen</summary>
-            <pre className="pruefung">{protokoll.join("\n")}</pre>
-          </details>
-        )}
-        <div className="actions" style={{ marginTop: "0.8rem" }}>
-          <button type="button" className="secondary" disabled={beschaeftigt || laeuft} onClick={() => void pruefen()}>
-            {beschaeftigt && phase === "ruhig" ? "…" : "Jetzt prüfen"}
-          </button>
-          <button type="button" disabled={!darfInstallieren} onClick={() => void installieren()}>
-            Update installieren
+    <div className="card update-karte">
+      <div className="update-kopf" role="status">
+        <UpdateZeichen ton={ansicht.ton} />
+        <div>
+          <h2>{ansicht.titel}</h2>
+          <p className="hinweis">{ansicht.text}</p>
+          {!laeuft && !gescheitert && stand.vergleich === "dahinter" && stand.remote?.nachricht && (
+            <p className="update-nachricht">{stand.remote.nachricht}</p>
+          )}
+        </div>
+      </div>
+      {fehler && (
+        <p className="fehler" role="alert">
+          {fehler}
+        </p>
+      )}
+      {gescheitert && protokoll.length > 0 && (
+        <details className="update-protokoll">
+          <summary>Protokoll</summary>
+          <pre className="pruefung">{protokoll.join("\n")}</pre>
+        </details>
+      )}
+      {!laeuft && (
+        <div className="actions">
+          {darfInstallieren && (
+            <button type="button" className={ersetzt ? "secondary" : undefined} disabled={prueft} onClick={() => void installieren()}>
+              {gescheitert ? "Erneut versuchen" : ersetzt ? "Stand von GitHub installieren" : "Update installieren"}
+            </button>
+          )}
+          <button type="button" className={stand.remote || stand.update.zustand === "done" ? "secondary" : undefined} disabled={prueft} onClick={() => void pruefen()}>
+            {prueft ? "Prüfe …" : "Jetzt prüfen"}
           </button>
         </div>
-        {stand.unterstuetzt && !stand.remote && !laeuft && <p className="hinweis">Erst prüfen, dann installieren.</p>}
-      </div>
+      )}
+      {!stand.unterstuetzt && stand.grund && <p className="hinweis">{stand.grund}</p>}
+      <details className="update-details">
+        <summary>Details</summary>
+        <dl>
+          <dt>Installiert</dt>
+          <dd>
+            {stand.installiert.version}
+            {stand.installiert.commit_kurz ? ` (${stand.installiert.commit_kurz})` : ""}
+            {stand.installiert.commit_datum ? ` · ${datumZeit(stand.installiert.commit_datum)}` : ""}
+          </dd>
+          {stand.remote && (
+            <>
+              <dt>Auf GitHub</dt>
+              <dd>
+                <a href={stand.remote.url} target="_blank" rel="noreferrer">
+                  {stand.remote.commit_kurz}
+                </a>
+                {stand.remote.datum ? ` · ${datumZeit(stand.remote.datum)}` : ""}
+              </dd>
+            </>
+          )}
+          {stand.letzte_pruefung && (
+            <>
+              <dt>Letzte Prüfung</dt>
+              <dd>{datumZeit(stand.letzte_pruefung)}</dd>
+            </>
+          )}
+          {stand.update.beendet_am && (
+            <>
+              <dt>Letztes Update</dt>
+              <dd>
+                {datumZeit(stand.update.beendet_am)}
+                {stand.update.zustand === "failed" ? " · fehlgeschlagen" : ""}
+              </dd>
+            </>
+          )}
+          <dt>Quelle</dt>
+          <dd>
+            {stand.quelle.repo} ({stand.quelle.branch})
+          </dd>
+        </dl>
+      </details>
     </div>
   );
 }

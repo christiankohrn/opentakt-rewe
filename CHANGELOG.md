@@ -4,6 +4,7 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Ve
 
 ## [Unreleased]
 
+- Der Update-Bereich zeigt oben nur noch, ob etwas zu tun ist, und den passenden Knopf. Versionen, Zeiten und Quelle stehen unter Details. Nach einem Update bleibt kein altes Prüfergebnis mehr stehen, und die Seite lädt nach dem Neustart des Dienstes zuverlässig neu
 - Beim Postfach-Import lassen sich Anhänge je Geschäftspartner nach Dateiname ausschließen (Muster unter Einstellungen → Partner); z. B. Zins-/Saldo-PDFs neben der eigentlichen Rechnung
 - Passkey-Anmeldung mit 1Password & Synchronized Passkeys repariert (`allowCredentials: []` für Discoverable Credentials statt zufälliger Dummy-IDs, `residentKey: required`, gespeicherte `transports`), serverseitige PDF-/Textvorschau via PyMuPDF gegen iOS-Safari-Speicherabstürze bei Brother-JBIG2-Scans, direkter Abrechnungs-Aufruf auf dem iPhone, ruhiges Tabellendesign ohne Sonderformatierung der ersten Spalte sowie aufgeräumte Einstellungen (Stammdaten, Benutzer, Verbindungen)
 - Benutzerführung und Touch-Bedienung für iPhone und Desktop überarbeitet: echtes Master-Detail mit Zurück-Leiste und Vor/Zurück-Navigation auf schmalen Bildschirmen, volle Breite für Belege und Kontozeilen, Rechnungspositionen mobil als Karten, Datei-Import im mobilen Kopf und direkt erreichbare Aktionen ohne Doppel-/Rechtsklick-Zwang

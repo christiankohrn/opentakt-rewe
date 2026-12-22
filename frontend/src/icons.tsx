@@ -129,6 +129,39 @@ export function IconChevronRechts({ className }: IconProps) {
   );
 }
 
+export function IconHaken({ className }: IconProps) {
+  return (
+    <Geruest className={className}>
+      <path d="M5 13l4 4L19 7" strokeLinecap="round" strokeLinejoin="round" />
+    </Geruest>
+  );
+}
+
+export function IconHerunterladen({ className }: IconProps) {
+  return (
+    <Geruest className={className}>
+      <path d="M12 4v11M7 11l5 5 5-5M5 20h14" strokeLinecap="round" strokeLinejoin="round" />
+    </Geruest>
+  );
+}
+
+export function IconAchtung({ className }: IconProps) {
+  return (
+    <Geruest className={className}>
+      <path d="M12 4l9 16H3L12 4z" strokeLinejoin="round" />
+      <path d="M12 10v4M12 17h.01" strokeLinecap="round" />
+    </Geruest>
+  );
+}
+
+export function IconInfo({ className }: IconProps) {
+  return (
+    <Geruest className={className}>
+      <path d="M12 11v7M12 6h.01" strokeLinecap="round" />
+    </Geruest>
+  );
+}
+
 export function IconSun({ className }: IconProps) {
   return (
     <Geruest className={className}>

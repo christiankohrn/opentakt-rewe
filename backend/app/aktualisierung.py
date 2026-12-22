@@ -241,6 +241,17 @@ def _protokoll_ende() -> list[str]:
         return []
 
 
+def _seit_pruefung_aktualisiert(gepuffert: dict) -> bool:
+    """Lief nach der letzten Prüfung ein Update, gilt deren Vergleich nicht mehr."""
+    update = gepuffert.get("update") or {}
+    if update.get("zustand") != "done":
+        return False
+    try:
+        return datetime.fromisoformat(update["beendet_am"]) > datetime.fromisoformat(gepuffert["letzte_pruefung"])
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 def status_antwort(settings: Settings | None = None) -> dict:
     settings = settings or get_settings()
     unterstuetzt, grund = update_unterstuetzt(settings)
@@ -255,6 +266,8 @@ def status_antwort(settings: Settings | None = None) -> dict:
     if sha and remote and remote.get("commit") == sha:
         vergleich = "aktuell"
         dahinter = 0
+    elif _seit_pruefung_aktualisiert(gepuffert):
+        remote, vergleich, dahinter = None, "unbekannt", None
     return {
         "unterstuetzt": unterstuetzt,
         "grund": grund,
