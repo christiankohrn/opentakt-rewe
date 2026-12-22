@@ -159,6 +159,36 @@ def test_check_speichert_remote_stand(session, admin_pw, daten_tmp, monkeypatch)
     assert gepuffert["vergleich"] == "dahinter"
 
 
+@pytest.mark.parametrize(
+    ("installiert", "beendet_am", "vergleich", "dahinter"),
+    [
+        ("b" * 40, "2026-12-22T18:05:00.123456+00:00", "aktuell", 0),
+        # Zwischen Prüfen und Installieren kam ein weiterer Commit dazu.
+        ("c" * 40, "2026-12-22T18:05:00.123456+00:00", "unbekannt", None),
+        # Seit dem letzten Update wurde neu geprüft.
+        ("a" * 40, "2026-12-22T17:00:00.123456+00:00", "dahinter", 1),
+    ],
+)
+def test_status_nach_update(session, admin_pw, daten_tmp, monkeypatch, installiert, beendet_am, vergleich, dahinter):
+    import app.aktualisierung as akt
+
+    admin = _admin(session, admin_pw)
+    monkeypatch.setattr(akt, "installations_stand", lambda: {"version": "0.1.0", "commit": installiert})
+    akt.status_schreiben(
+        {
+            "remote": {"commit": "b" * 40, "commit_kurz": "b" * 7},
+            "vergleich": "dahinter",
+            "dahinter": 1,
+            "letzte_pruefung": "2026-12-22T18:00:00+00:00",
+            "update": {"zustand": "done", "beendet_am": beendet_am},
+        }
+    )
+    antwort = akt.update_status(admin)
+    assert antwort["vergleich"] == vergleich
+    assert antwort["dahinter"] == dahinter
+    assert (antwort["remote"] is None) == (vergleich == "unbekannt")
+
+
 def test_check_erkennt_installierten_stand_vor_github(session, admin_pw, daten_tmp, monkeypatch):
     import app.aktualisierung as akt
 
