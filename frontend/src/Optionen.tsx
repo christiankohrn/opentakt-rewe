@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiFehler, api } from "./api";
+import { fragen } from "./dialog";
+import { useUrlWahl } from "./nav";
 import { BenutzerSeite, type Benutzer } from "./Benutzer";
 import { IconAchtung, IconHaken, IconHerunterladen, IconInfo } from "./icons";
 import type { Kategorie } from "./konten";
@@ -70,7 +72,8 @@ type Partner = {
   anhang_ignore: string;
 };
 
-type Reiter = "stammdaten" | "allgemein" | "verbindung" | "abrechnungen" | "partner" | "update" | "benutzer";
+const REITER = ["stammdaten", "allgemein", "verbindung", "abrechnungen", "partner", "update", "benutzer"] as const;
+type Reiter = (typeof REITER)[number];
 
 type UpdateInstalliert = {
   version: string;
@@ -264,10 +267,12 @@ function UpdateKarte() {
   const protokoll = stand.update.protokoll ?? [];
 
   async function installieren() {
-    const frage = ersetzt
-      ? "Stand von GitHub installieren? Der installierte Stand wird ersetzt. Die Datenbank wird vorher gesichert, die Oberfläche ist kurz nicht erreichbar."
-      : "Update installieren? Die Datenbank wird vorher gesichert. Die Oberfläche ist kurz nicht erreichbar.";
-    if (!window.confirm(frage)) return;
+    const ja = await fragen({
+      titel: ersetzt ? "Stand von GitHub installieren?" : "Update installieren?",
+      text: `${ersetzt ? "Der installierte Stand wird ersetzt. " : ""}Die Datenbank wird vorher gesichert. Die Oberfläche ist kurz nicht erreichbar.`,
+      ja: "Installieren",
+    });
+    if (!ja) return;
     setFehler("");
     try {
       setStand(await api<UpdateStand>("/api/update/apply", { method: "POST" }));
@@ -359,7 +364,8 @@ function UpdateKarte() {
 }
 
 export function EinstellungenSeite({ onFehler, istAdmin, aktuell }: { onFehler: (text: string) => void; istAdmin: boolean; aktuell: Benutzer }) {
-  const [reiter, setReiter] = useState<Reiter>("stammdaten");
+  const [gewaehlterReiter, setReiter] = useUrlWahl<Reiter>("reiter", REITER, "stammdaten");
+  const reiter = !istAdmin && (gewaehlterReiter === "update" || gewaehlterReiter === "benutzer") ? "stammdaten" : gewaehlterReiter;
   const [naechste, setNaechste] = useState("");
   const [gespeichert, setGespeichert] = useState("");
   const [nummerHinweis, setNummerHinweis] = useState("");
@@ -564,8 +570,12 @@ export function EinstellungenSeite({ onFehler, istAdmin, aktuell }: { onFehler: 
     }
   }
 
+  useEffect(() => {
+    if (reiter === "abrechnungen") void abrechnungenLaden();
+    if (reiter === "partner") void partnerLaden();
+  }, [reiter]);
+
   async function abrechnungenLaden() {
-    setReiter("abrechnungen");
     if (kriterienGeladen) return;
     try {
       setKriterien(await api<Kriterium[]>("/api/abrechnungen"));
@@ -577,7 +587,6 @@ export function EinstellungenSeite({ onFehler, istAdmin, aktuell }: { onFehler: 
   }
 
   async function partnerLaden() {
-    setReiter("partner");
     if (partnerGeladen) return;
     try {
       const geladen = await api<Partner[]>("/api/geschaeftspartner");
@@ -705,7 +714,7 @@ export function EinstellungenSeite({ onFehler, istAdmin, aktuell }: { onFehler: 
   }
 
   async function kategorieLoeschen(kategorie: EditierbareKategorie) {
-    if (!window.confirm(`Konto „${kategorie.name}“ löschen?`)) return;
+    if (!(await fragen({ titel: `Konto „${kategorie.name}“ löschen?`, ja: "Löschen", gefahr: true }))) return;
     try {
       await api("/api/kategorien/" + encodeURIComponent(kategorie.original_schluessel), { method: "DELETE" });
       setKategorien((bisher) => bisher.filter((eintrag) => eintrag.original_schluessel !== kategorie.original_schluessel));
@@ -745,10 +754,10 @@ export function EinstellungenSeite({ onFehler, istAdmin, aktuell }: { onFehler: 
         <button type="button" role="tab" aria-selected={reiter === "verbindung"} className={reiter === "verbindung" ? "reiter-knopf aktiv" : "reiter-knopf"} onClick={() => setReiter("verbindung")}>
           E-Mail & KI
         </button>
-        <button type="button" role="tab" aria-selected={reiter === "abrechnungen"} className={reiter === "abrechnungen" ? "reiter-knopf aktiv" : "reiter-knopf"} onClick={() => void abrechnungenLaden()}>
+        <button type="button" role="tab" aria-selected={reiter === "abrechnungen"} className={reiter === "abrechnungen" ? "reiter-knopf aktiv" : "reiter-knopf"} onClick={() => setReiter("abrechnungen")}>
           Erkennung
         </button>
-        <button type="button" role="tab" aria-selected={reiter === "partner"} className={reiter === "partner" ? "reiter-knopf aktiv" : "reiter-knopf"} onClick={() => void partnerLaden()}>
+        <button type="button" role="tab" aria-selected={reiter === "partner"} className={reiter === "partner" ? "reiter-knopf aktiv" : "reiter-knopf"} onClick={() => setReiter("partner")}>
           Partner
         </button>
         {istAdmin && (

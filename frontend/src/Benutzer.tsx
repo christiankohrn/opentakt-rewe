@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { ApiFehler, api } from "./api";
+import { fragen } from "./dialog";
 
 export type Benutzer = {
   benutzer_id: number;
@@ -94,7 +95,7 @@ export function BenutzerSeite({ aktuell, onFehler }: { aktuell: Benutzer; onFehl
   }
 
   async function loeschen(benutzer: Benutzer) {
-    if (!window.confirm(`Benutzer „${benutzer.benutzername}“ endgültig löschen?`)) return;
+    if (!(await fragen({ titel: `Benutzer „${benutzer.benutzername}“ löschen?`, text: "Das lässt sich nicht rückgängig machen.", ja: "Löschen", gefahr: true }))) return;
     try {
       await api("/api/benutzer/" + benutzer.benutzer_id, { method: "DELETE" });
       setListe((bisher) => bisher.filter((eintrag) => eintrag.benutzer_id !== benutzer.benutzer_id));

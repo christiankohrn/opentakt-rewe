@@ -49,6 +49,22 @@ export function IconScan({ className }: IconProps) {
   );
 }
 
+export function IconUebersicht({ className }: IconProps) {
+  return (
+    <Geruest className={className}>
+      <path d="M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z" strokeLinejoin="round" />
+    </Geruest>
+  );
+}
+
+export function IconMehr({ className }: IconProps) {
+  return (
+    <Geruest className={className}>
+      <path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth="3" strokeLinecap="round" />
+    </Geruest>
+  );
+}
+
 export function IconKontozeilen({ className }: IconProps) {
   return (
     <Geruest className={className}>

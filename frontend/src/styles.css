@@ -2,7 +2,7 @@
 :root {
   --font-sans: "Segoe UI", system-ui, -apple-system, sans-serif;
   --ink: #002246;
-  --muted: #5a6b7d;
+  --muted: #55667a;
   --bg: #f2f5f9;
   --card: #ffffff;
   --th-bg: #f6f8fb;
@@ -20,7 +20,8 @@
   --field-bg: #ffffff;
   --hover: #edf2f8;
   --row-selected: #e3eefb;
-  --danger: #c9302c;
+  --danger: #bd2b27;
+  --danger-btn: #bd2b27;
   --danger-bg: #fdecec;
   --ok: #1f7a4d;
   --ok-bg: #e3f5ec;
@@ -52,7 +53,8 @@ html.dark {
   --field-bg: #001329;
   --hover: #062b54;
   --row-selected: #0a386b;
-  --danger: #d9534f;
+  --danger: #ea8480;
+  --danger-btn: #c9302c;
   --danger-bg: #3b171b;
   --ok: #5dba86;
   --ok-bg: #103324;
@@ -109,7 +111,7 @@ button.secondary, a.secondary {
   color: var(--btn-secondary-ink);
 }
 
-button.danger { background: var(--danger); color: #fff; }
+button.danger { background: var(--danger-btn); color: #fff; }
 button:disabled { opacity: 0.5; cursor: default; }
 button.arbeitet:disabled { opacity: 1; cursor: progress; }
 
@@ -144,6 +146,8 @@ label { display: grid; gap: 0.24rem; font-size: 0.84rem; color: var(--ink); }
 
 /* Überschriften wie in Opentakt Zeit: mittel statt fett, ruhige Stufen. */
 h1 { font-size: 1.25rem; font-weight: 500; }
+.liste-werkzeug h1, .listen-titel { margin: 0; }
+.listen-titel { margin-bottom: 0.5rem; }
 h2 { font-size: 1.08rem; font-weight: 500; margin: 0 0 0.2rem; }
 h3 { font-size: 0.98rem; font-weight: 500; margin: 0 0 0.2rem; }
 
@@ -233,6 +237,60 @@ h3 { font-size: 0.98rem; font-weight: 500; margin: 0 0 0.2rem; }
 .ablage-vorschau .pdf-vorschau { max-height: calc(88vh - 5rem); min-height: 22rem; }
 .ablage-vorschau .vorschau-bild { height: calc(88vh - 5rem); }
 
+dialog.frage {
+  width: min(26rem, calc(100vw - 2rem));
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 18px 48px rgba(0, 14, 30, 0.35);
+}
+dialog.frage::backdrop { background: rgba(0, 14, 30, 0.55); }
+.frage-inhalt { padding: 1.15rem 1.25rem; }
+.frage-inhalt p { margin: 0.35rem 0 0; font-size: 0.9rem; overflow-wrap: anywhere; }
+.frage-knöpfe { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1.1rem; }
+
+.kachel-gruppe { margin: 0.4rem 0 0.6rem; }
+.kacheln { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0.75rem; margin-bottom: 1.4rem; }
+.kachel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.95rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--ink);
+  text-decoration: none;
+}
+.kachel:hover { border-color: var(--primary); }
+.kachel:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.kachel-titel { font-size: 0.9rem; font-weight: 500; }
+.kachel-zahl { font-size: 1.9rem; font-weight: 500; line-height: 1.2; }
+.kachel-text { font-size: 0.86rem; color: var(--muted); }
+.kachel.gefahr { background: var(--row-overdue); border-color: var(--danger); }
+.kachel.gefahr .kachel-zahl { color: var(--danger); }
+.kachel.leer .kachel-zahl { color: var(--muted); }
+
+.filter-zeile { margin: 0 0 0.45rem; }
+
+.karten-sortierung { display: flex; gap: 0.45rem; margin-bottom: 0.5rem; }
+.karten-sortierung button { flex: none; }
+.karten-liste { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
+.karte { display: flex; gap: 0.7rem; padding: 0.7rem 0.85rem; border: 1px solid var(--line); border-radius: 10px; background: var(--card); cursor: pointer; }
+.karte.aktiv { border-color: var(--primary); background: var(--row-selected); }
+.karte-vorn { display: grid; align-items: center; }
+.karte-vorn input[type="checkbox"], .karte .check input { width: 1.3rem; height: 1.3rem; margin: 0; }
+.karte-inhalt { flex: 1; min-width: 0; display: grid; gap: 0.2rem; }
+.karte-zeile { display: flex; justify-content: space-between; align-items: center; gap: 0.7rem; }
+.karte-titel { min-width: 0; color: inherit; font-weight: 500; text-decoration: none; overflow-wrap: anywhere; }
+.karte-wert { flex: none; font-weight: 500; }
+.karte-text { font-size: 0.86rem; color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.karte-marken { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.4rem; }
+.karte-marken .status-badge + .status-zusatz { margin-left: 0; }
+.karte .check { padding: 0.3rem 0; }
+
 .tooltip { position: fixed; z-index: 30; max-width: 24rem; white-space: pre-line; background: var(--nav); color: #fff; border: 1px solid var(--line); padding: 0.4rem 0.55rem; border-radius: 6px; pointer-events: none; font-size: 0.82rem; }
 .vorschau-kopf { display: flex; gap: 0.5rem; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 0.5rem; }
 
@@ -258,12 +316,12 @@ main { padding: 0; max-width: none; min-width: 0; height: 100vh; overflow: auto;
 }
 
 .menu { position: fixed; z-index: 50; background: var(--card); border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 10px 28px rgba(0, 14, 30, 0.28); min-width: 13.5rem; max-width: 24rem; overflow: hidden; }
-.menu-titel { padding: 0.42rem 0.75rem; font-size: 0.76rem; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line); background: var(--th-bg); }
+.menu-titel { padding: 0.42rem 0.75rem; font-size: 0.8rem; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line); background: var(--th-bg); }
 .menu button { display: flex; justify-content: flex-start; width: 100%; text-align: left; background: var(--card); color: var(--ink); border-radius: 0; padding: 0.52rem 0.75rem; }
 .menu button:hover, .menu button.aktiv { background: var(--hover); filter: none; }
 
 .pdf-seite, .vorschau-bild { -webkit-user-drag: none; user-select: none; }
-.herkunft { font-size: 0.75rem; }
+.herkunft { font-size: 0.8rem; }
 .herkunft.sicher { color: var(--ok); }
 .herkunft.geraten { color: var(--warn); }
 .herkunft.korrigiert { color: var(--primary); }
@@ -272,7 +330,7 @@ main { padding: 0; max-width: none; min-width: 0; height: 100vh; overflow: auto;
 a { color: var(--primary); }
 
 fieldset.block { border: 1px solid var(--line); border-radius: 10px; margin: 0; padding: 0.65rem 0.85rem 0.85rem; background: var(--card); min-width: 0; }
-fieldset.block legend { padding: 0 0.35rem; font-size: 0.78rem; color: var(--muted); font-weight: 500; max-width: calc(100% - 1.5rem); overflow-wrap: anywhere; }
+fieldset.block legend { padding: 0 0.35rem; font-size: 0.8rem; color: var(--muted); font-weight: 500; max-width: calc(100% - 1.5rem); overflow-wrap: anywhere; }
 .form-gruppen { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.75rem; align-items: start; }
 .form-gruppen label + label { margin-top: 0.4rem; }
 .form-gruppen > label,
@@ -396,9 +454,9 @@ th, td {
 }
 tbody tr:last-child td { border-bottom: 0; }
 th {
-  font-size: 0.74rem;
+  font-size: 0.78rem;
   font-weight: 600;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
   color: var(--muted);
   background: var(--th-bg);
@@ -409,13 +467,14 @@ th {
   white-space: nowrap;
 }
 .dicht th, .dicht td { padding: 0.48rem 0.6rem; font-size: 0.84rem; }
-.dicht th { font-size: 0.72rem; }
+.dicht th { font-size: 0.78rem; }
 
 .zelle-rechts { text-align: right; }
 .zelle-nowrap { white-space: nowrap; }
-.zelle-vorn { width: 2.2rem; text-align: center; padding-left: 0.5rem; padding-right: 0.25rem; }
+.bricht { overflow-wrap: anywhere; }
+.zelle-vorn { width: 1%; text-align: center; padding-left: 0.5rem; padding-right: 0.25rem; }
 .zelle-vorn input[type="checkbox"] { width: 1.05rem; height: 1.05rem; margin: 0; vertical-align: middle; cursor: pointer; }
-.zelle-subtext { font-size: 0.78rem; margin-top: 0.05rem; }
+.zelle-subtext { font-size: 0.8rem; margin-top: 0.05rem; }
 .tabelle-leer { text-align: center; color: var(--muted); padding: 1.6rem 1rem !important; font-size: 0.88rem; }
 
 button.sort {
@@ -440,15 +499,16 @@ tbody tr.click:hover { background: var(--hover); }
 tr.zeile-leer { cursor: default; }
 
 /* Dezente Status-Kennzeichnung über ruhige Zeilenhintergründe ohne Randstreifen in Spalte 1 */
-tr.entwurf { background: var(--row-draft); }
-tr.offen { background: var(--row-open); }
+tr.entwurf, .karte.entwurf { background: var(--row-draft); }
+tr.offen, .karte.offen { background: var(--row-open); }
 tr.fremd,
+.karte.fremd,
 tbody tr.click.fremd:hover { background: var(--warn-bg); }
 tr.fremd.markiert,
 tbody tr.click.fremd.markiert:hover { background: var(--row-selected); }
-tr.ueberfaellig, tr.ohne { background: var(--row-overdue); }
-tr.archiv { color: var(--muted); }
-tr.markiert { background: var(--row-selected); }
+tr.ueberfaellig, tr.ohne, .karte.ueberfaellig { background: var(--row-overdue); }
+tr.archiv, .karte.archiv { color: var(--muted); }
+tr.markiert, .karte.markiert { background: var(--row-selected); }
 tr.aktiv { background: var(--row-selected) !important; outline: 1px solid var(--primary); outline-offset: -1px; }
 
 .seiten { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin: 0.45rem 0 0; }
@@ -471,6 +531,8 @@ tr.aktiv { background: var(--row-selected) !important; outline: 1px solid var(--
 
 .detail-inhalt { max-width: 68rem; }
 .detail-kopf { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.6rem; }
+/* Speichern bleibt auch in langen Formularen erreichbar. */
+.werkzeug-leiste.klebt { position: sticky; top: 0; z-index: 3; background: var(--card); padding: 0.45rem 0; }
 .detail-titel-zeile { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .detail-titel-zeile h2 { margin: 0; }
 .detail-untertitel { margin: 0.15rem 0 0; }
@@ -482,11 +544,19 @@ tr.aktiv { background: var(--row-selected) !important; outline: 1px solid var(--
   align-items: center;
   padding: 0.15rem 0.55rem;
   border-radius: 999px;
-  font-size: 0.75rem;
+  font-size: 0.8rem;
   font-weight: 600;
+  white-space: nowrap;
 }
 .status-badge.entwurf { background: var(--ok-bg); color: var(--ok); }
 .status-badge.offen { background: var(--warn-bg); color: var(--warn); }
+.status-badge.ueberfaellig { background: var(--danger-bg); color: var(--danger); }
+tr.offen .status-badge.offen, .karte.offen .status-badge.offen { background: var(--card); }
+tr.ueberfaellig .status-badge, .karte.ueberfaellig .status-badge.ueberfaellig { background: var(--card); }
+.status-zusatz { font-size: 0.8rem; color: var(--muted); white-space: nowrap; }
+.status-badge + .status-zusatz { margin-left: 0.4rem; }
+.status-stapel { display: grid; justify-items: start; gap: 0.1rem; }
+.status-stapel .status-badge + .status-zusatz { margin-left: 0; }
 .status-badge.ok { background: var(--ok-bg); color: var(--ok); }
 .status-badge.gedaempft { background: var(--btn-secondary-bg); color: var(--muted); }
 
@@ -774,7 +844,7 @@ details.ki-austausch pre { max-height: 18rem; overflow-y: auto; }
     flex: none;
   }
   .mobil-kopf-links { display: flex; flex-direction: column; min-width: 0; }
-  .mobil-kopf-links strong { font-size: 11px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+  .mobil-kopf-links strong { font-size: 0.8rem; font-weight: 500; color: var(--muted); white-space: nowrap; }
   .mobil-kopf-links span { font-size: 0.9rem; font-weight: 500; color: var(--ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mobil-kopf-rechts { display: flex; align-items: center; gap: 0.45rem; flex: none; }
   .thema-knopf-mobil, a.mobil-icon-knopf, button.mobil-icon-knopf {
@@ -812,7 +882,7 @@ details.ki-austausch pre { max-height: 18rem; overflow-y: auto; }
   .mobil-unten-leiste {
     display: flex;
     justify-content: space-between;
-    gap: 0.25rem;
+    gap: 0.1rem;
     overflow-x: auto;
     scrollbar-width: none;
     max-width: 48rem;
@@ -820,28 +890,45 @@ details.ki-austausch pre { max-height: 18rem; overflow-y: auto; }
     padding: 0.4rem 0.4rem max(0.5rem, env(safe-area-inset-bottom));
   }
   .mobil-unten-leiste::-webkit-scrollbar { display: none; }
-  .mobil-unten-leiste a {
-    flex: 1 0 auto;
+  .mobil-unten-leiste a, .mobil-unten-leiste button {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    background: transparent;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 0.16rem;
     border-radius: 0.65rem;
-    padding: 0.46rem 0.5rem;
-    font-size: 9.5px;
+    padding: 0.46rem 0.15rem;
+    font-size: 0.6875rem;
     font-weight: 500;
-    letter-spacing: 0;
+    letter-spacing: -0.01em;
     color: rgba(255, 255, 255, 0.78);
     text-decoration: none;
     text-align: center;
     white-space: nowrap;
   }
-  .mobil-unten-leiste a span {
+  .mobil-unten-leiste span {
     display: block;
     white-space: nowrap;
   }
-  .mobil-unten-leiste a.active { background: var(--nav-active-bg); color: #fff; }
+  .mobil-unten-leiste .active { background: var(--nav-active-bg); color: #fff; }
+  .mobil-mehr {
+    position: absolute;
+    right: max(0.4rem, calc(50% - 24rem));
+    bottom: calc(100% + 0.4rem);
+    min-width: 13rem;
+    padding: 0.35rem;
+    border-radius: 12px;
+    background: var(--nav);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    box-shadow: 0 10px 28px rgba(0, 14, 30, 0.4);
+  }
+  .mobil-mehr a { display: flex; align-items: center; gap: 0.7rem; padding: 0.75rem 0.8rem; border-radius: 9px; color: #fff; text-decoration: none; }
+  .mobil-mehr a.active { background: var(--nav-active-bg); }
+  .mobil-mehr svg { width: 1.3rem; height: 1.3rem; }
   .mobil-unten-leiste svg { width: 1.3rem; height: 1.3rem; flex: none; }
 
   .unten-pfeil { position: absolute; top: 44%; transform: translateY(-50%); z-index: 1; background: rgba(0, 21, 44, 0.9); border: 1px solid rgba(255,255,255,0.28); border-radius: 9999px; padding: 0.32rem; color: #fff; display: grid; place-items: center; min-height: 0; }
@@ -884,7 +971,7 @@ details.ki-austausch pre { max-height: 18rem; overflow-y: auto; }
   input[type="checkbox"] { min-height: 0; }
   button, .button { min-height: 2.65rem; }
   button.kompakt-knopf, a.kompakt-knopf { min-height: 2.3rem; }
-  .mobil-unten-leiste a, .thema-knopf-mobil, .mobil-icon-knopf, .unten-pfeil, button.sort { min-height: 0; }
+  .thema-knopf-mobil, .mobil-icon-knopf, .unten-pfeil, button.sort { min-height: 0; }
 
   .fenster-breit { width: 96vw; max-height: 92vh; max-height: 92dvh; }
   .ablage-split { grid-template-columns: 1fr; overflow: auto; max-height: calc(92vh - 2rem); max-height: calc(92dvh - 2rem); }
@@ -898,7 +985,6 @@ details.ki-austausch pre { max-height: 18rem; overflow-y: auto; }
 
 /* Smartphone-spezifische Feinheiten (iPhone Hochformat & kompakte Screens) */
 @media (max-width: 768px) {
-  .suche-paar,
   .form-zwei,
   .iban-bic-zeile,
   .zahlung-zeile {
@@ -906,10 +992,19 @@ details.ki-austausch pre { max-height: 18rem; overflow-y: auto; }
   }
   .plz-ort-land { grid-template-columns: 5.5rem minmax(0, 1fr) 4.2rem; }
   .card { padding: 0.95rem 1rem; }
+  .nur-desktop-zelle { display: none; }
+  .kacheln { grid-template-columns: 1fr 1fr; gap: 0.6rem; }
+  .kachel { padding: 0.8rem 0.9rem; }
+  .frage-knöpfe button { flex: 1; }
+  /* Karten bringen ihren Rahmen selbst mit. */
+  .liste-scroll:has(.karten-liste) { border: 0; border-radius: 0; background: transparent; }
 
   .werkzeug-leiste { flex-direction: column; align-items: stretch; }
   .haupt-aktionen { display: flex; width: 100%; }
   .haupt-aktionen > button, .haupt-aktionen > .button { flex: 1 1 0; }
+  .werkzeug-leiste.klebt { flex-direction: row; flex-wrap: nowrap; }
+  .werkzeug-leiste.klebt .haupt-aktionen { flex-wrap: nowrap; }
+  .werkzeug-leiste.klebt button { flex: 1 1 auto; white-space: nowrap; padding-inline: 0.65rem; }
   .neben-aktionen { justify-content: space-between; width: 100%; }
   .werkzeug-leiste > .mehr-menue > button { width: 100%; }
   .werkzeug-leiste > .mehr-menue .mehr-liste { left: 0; right: 0; min-width: 0; }
@@ -949,7 +1044,7 @@ details.ki-austausch pre { max-height: 18rem; overflow-y: auto; }
   }
   table.pos td::before {
     content: attr(data-label);
-    font-size: 0.75rem;
+    font-size: 0.8rem;
     color: var(--muted);
     font-weight: 500;
   }

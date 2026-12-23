@@ -2,9 +2,10 @@ import { useEffect, useState, type DragEvent } from "react";
 import { ApiFehler, api, dateiSpeichern, datumDE, geld, hatExterneDateien } from "./api";
 import { AblegenModal, DateiImportKnopf } from "./Ablegen";
 import { BelegAnsicht } from "./Belege";
-import { KontoFilter } from "./konten";
+import { fragen } from "./dialog";
+import { KontoFilter, kontoName, useKategorien } from "./konten";
 import { DatenListe, zeilenWahl, type Sortierung } from "./liste";
-import { AktionsMenue, LinkIntern, gehe } from "./nav";
+import { AktionsMenue, LinkIntern, gehe, useUrlSchalter } from "./nav";
 import { Teilung } from "./teilen";
 
 type Kurz = {
@@ -89,6 +90,7 @@ type Zeile = Kurz & {
 };
 
 export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number | null; onFehler: (text: string) => void }) {
+  const kategorien = useKategorien();
   const [ansicht, setAnsicht] = useState<"umsaetze" | "abrechnungen" | "exporte">("umsaetze");
   const [liste, setListe] = useState<Kurz[]>([]);
   const [abrechnungen, setAbrechnungen] = useState<AbrechnungDatei[]>([]);
@@ -102,8 +104,8 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
   const [vorschlagMenu, setVorschlagMenu] = useState<{ x: number; y: number; belegId: number; hinweis: string } | null>(null);
   const [konto, setKonto] = useState("");
   const [suche, setSuche] = useState("");
-  const [ohneBeleg, setOhneBeleg] = useState(false);
-  const [nurUngeprueft, setNurUngeprueft] = useState(false);
+  const [ohneBeleg, setOhneBeleg] = useUrlSchalter("ohne_beleg");
+  const [nurUngeprueft, setNurUngeprueft] = useUrlSchalter("ungeprueft");
   const [sortierung, setSortierung] = useState<Sortierung | null>(null);
   const [gewaehlt, setGewaehlt] = useState<number[]>([]);
   const [anker, setAnker] = useState(-1);
@@ -131,7 +133,7 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
   }
 
   useEffect(() => {
-    laden(konto).catch((exc) => onFehler(exc instanceof ApiFehler ? exc.message : "Kontozeilen fehlen."));
+    laden(konto).catch((exc) => onFehler(exc instanceof ApiFehler ? exc.message : "Umsätze nicht geladen."));
   }, [konto]);
 
   useEffect(() => {
@@ -207,10 +209,10 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
       await laden(konto);
       onFehler("");
       if (weiter && antwort.naechste_id) {
-        gehe("/kontozeilen/" + antwort.naechste_id);
+        gehe("/umsaetze/" + antwort.naechste_id);
       } else {
         setDetail(false);
-        if (window.innerWidth <= 1024) gehe("/kontozeilen");
+        if (window.innerWidth <= 1024) gehe("/umsaetze");
       }
     } catch (exc) {
       onFehler(exc instanceof ApiFehler ? exc.message : "Speichern fehlgeschlagen.");
@@ -221,15 +223,15 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
     const ids = einzelId ? [einzelId] : gewaehlt.length ? gewaehlt : bewegungId ? [bewegungId] : [];
     if (!ids.length) return;
     const frage = ids.length === 1
-      ? "Soll diese Kontozeile gelöscht werden?"
-      : `Sollen ${ids.length} Kontozeilen gelöscht werden?`;
-    if (!window.confirm(frage)) return;
+      ? "Umsatz löschen?"
+      : `${ids.length} Umsätze löschen?`;
+    if (!(await fragen({ titel: frage, text: "Zugeordnete Belege bleiben erhalten.", ja: "Löschen", gefahr: true }))) return;
     try {
       for (const id of ids) await api("/api/bewegungen/" + id, { method: "DELETE" });
       setGewaehlt([]);
       if (bewegungId && ids.includes(bewegungId)) {
         setDetail(false);
-        gehe("/kontozeilen");
+        gehe("/umsaetze");
       }
       await laden(konto);
       onFehler("");
@@ -242,7 +244,12 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
     const zielId = belegId ?? aktiveAbrechnung;
     const eintrag = abrechnungen.find((a) => a.beleg_id === zielId);
     if (!eintrag) return;
-    if (!window.confirm(`Soll die Abrechnung "${eintrag.dateiname}" inklusive aller ${eintrag.umsaetze} zugehörigen Kontozeilen gelöscht werden?`)) return;
+    if (!(await fragen({
+      titel: "Abrechnung löschen?",
+      text: `„${eintrag.dateiname}“ und ${eintrag.umsaetze === 1 ? "ihr Umsatz werden" : `ihre ${eintrag.umsaetze} Umsätze werden`} gelöscht.`,
+      ja: "Löschen",
+      gefahr: true,
+    }))) return;
     try {
       await api("/api/belege/" + eintrag.beleg_id, { method: "DELETE" });
       if (aktiveAbrechnung === eintrag.beleg_id) {
@@ -364,7 +371,7 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
         method: "POST",
         body: JSON.stringify({ konto: zielKonto }),
       });
-      setExportHinweis(`Erneut versendet${zielKonto ? ` (${zielKonto.toUpperCase()})` : ""}: ${antwort.zusammenfassung}`);
+      setExportHinweis(`Erneut versendet${zielKonto ? ` (${kontoName(kategorien, zielKonto)})` : ""}: ${antwort.zusammenfassung}`);
       await laden(konto);
       onFehler("");
     } catch (exc) {
@@ -385,7 +392,14 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
 
   const sichtbar = sortierung
     ? gefiltert.slice().sort((links, rechts) => {
-      const wert = (eintrag: Kurz) => sortierung.spalte === "betrag" ? Number(eintrag.betrag) : sortierung.spalte === "gegenpartei" ? eintrag.gegenpartei : sortierung.spalte === "zweck" ? eintrag.zweck : eintrag.datum;
+      const wert = (eintrag: Kurz) => {
+        if (sortierung.spalte === "betrag") return Number(eintrag.betrag);
+        if (sortierung.spalte === "gegenpartei") return eintrag.gegenpartei;
+        if (sortierung.spalte === "zweck") return eintrag.zweck;
+        if (sortierung.spalte === "beleg") return eintrag.beleg_anzahl || (eintrag.beleg_id ? 1 : 0);
+        if (sortierung.spalte === "geliefert") return eintrag.datev_geliefert || "";
+        return eintrag.datum;
+      };
       const faktor = sortierung.richtung === "ab" ? -1 : 1;
       const a = wert(links);
       const b = wert(rechts);
@@ -463,6 +477,11 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
                 setVorschlagMenu({ x: event.clientX, y: event.clientY, belegId: vorschlag.beleg_id, hinweis: fremdHinweis(vorschlag) });
               }}
               klasse={(vorschlag) => vorschlag.fremd ? "fremd" : ""}
+              karte={(vorschlag) => ({
+                titel: vorschlag.partner || vorschlag.dateiname,
+                wert: vorschlag.betrag ? geld(vorschlag.betrag) : "—",
+                text: [datumDE(vorschlag.datum), vorschlag.fremd ? fremdHinweis(vorschlag) : vorschlag.grund].filter(Boolean).join(" · "),
+              })}
               vorn={(vorschlag) => (
                 <input
                   type="checkbox"
@@ -503,10 +522,20 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
   }
 
   const offeneUmsaetze = liste.filter((e) => !e.geprueft).length;
+  const umsaetzeOhneBeleg = liste.filter((e) => !e.beleg_id && !e.beleg_anzahl).length;
+
+  function belegText(eintrag: Kurz): string {
+    if ((eintrag.beleg_anzahl || 0) > 1) return eintrag.beleg_anzahl + " Belege";
+    return eintrag.beleg_id ? "zugeordnet" : "kein Beleg";
+  }
+  function betragText(eintrag: Kurz) {
+    return <span className={Number(eintrag.betrag) < 0 ? "betrag-negativ" : ""}>{geld(eintrag.betrag)}</span>;
+  }
 
   const listePane = (
     <div className="spalte liste-spalte dicht">
-      <div className="reiter kompakt-reiter" role="tablist" aria-label="Kontozeilen-Bereich">
+      <h1 className="listen-titel">Umsätze</h1>
+      <div className="reiter kompakt-reiter" role="tablist" aria-label="Umsatz-Bereich">
         <button
           type="button"
           role="tab"
@@ -560,11 +589,11 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
             <div className="actions" style={{ margin: 0 }}>
               <label className="check">
                 <input type="checkbox" checked={nurUngeprueft} onChange={(event) => setNurUngeprueft(event.target.checked)} />
-                ungeprüft
+                nur ungeprüfte ({offeneUmsaetze})
               </label>
               <label className="check">
                 <input type="checkbox" checked={ohneBeleg} onChange={(event) => setOhneBeleg(event.target.checked)} />
-                ohne Beleg
+                ohne Beleg ({umsaetzeOhneBeleg})
               </label>
               {(suche.trim() || sortierung || konto || ohneBeleg || nurUngeprueft) && (
                 <button type="button" className="secondary kompakt-knopf" onClick={() => { setSortierung(null); setSuche(""); setKonto(""); setOhneBeleg(false); setNurUngeprueft(false); setAnker(-1); }}>
@@ -580,9 +609,9 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
           </div>
 
           <input
-            aria-label="Kontoumsätze suchen"
+            aria-label="Umsätze suchen"
             value={suche}
-            placeholder={`Empfänger, Zweck oder Betrag suchen … (${offeneUmsaetze} ungeprüft)`}
+            placeholder="Name, Zweck oder Betrag suchen …"
             onChange={(event) => setSuche(event.target.value)}
             style={{ marginBottom: "0.45rem" }}
           />
@@ -591,7 +620,7 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
             <DatenListe
               zeilen={sichtbar}
               zeilenId={(eintrag) => eintrag.bewegung_id}
-              href={(eintrag) => "/kontozeilen/" + eintrag.bewegung_id}
+              href={(eintrag) => "/umsaetze/" + eintrag.bewegung_id}
               aktivId={bewegungId}
               gewaehlt={gewaehlt}
               sortierung={sortierung}
@@ -602,11 +631,11 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
                 setGewaehlt(ergebnis.ids);
                 setAnker(ergebnis.anker);
                 setDetail(window.innerWidth <= 1024);
-                gehe("/kontozeilen/" + ids[indexZeile]);
+                gehe("/umsaetze/" + ids[indexZeile]);
               }}
               onDoppel={(indexZeile) => {
                 setDetail(true);
-                gehe("/kontozeilen/" + sichtbar[indexZeile].bewegung_id);
+                gehe("/umsaetze/" + sichtbar[indexZeile].bewegung_id);
               }}
               onKontext={(event, indexZeile) => {
                 const eintrag = sichtbar[indexZeile];
@@ -617,10 +646,22 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
                 }
                 setZeilenMenu({ x: event.clientX, y: event.clientY, ids: ziel });
               }}
+              karte={(eintrag) => ({
+                titel: eintrag.gegenpartei || "—",
+                wert: betragText(eintrag),
+                text: [datumDE(eintrag.datum), eintrag.zweck].filter(Boolean).join(" · "),
+                marken: (
+                  <>
+                    <span className={`status-badge ${eintrag.beleg_id || eintrag.beleg_anzahl ? "ok" : "gedaempft"}`}>{belegText(eintrag)}</span>
+                    {eintrag.datev_geliefert && <span className="status-badge gedaempft">an StB {datumDE(eintrag.datev_geliefert)}</span>}
+                  </>
+                ),
+              })}
+              vornTitel="Geprüft"
               vorn={(eintrag) => (
                 <input
                   type="checkbox"
-                  aria-label="geprüft"
+                  aria-label={`Geprüft: ${eintrag.gegenpartei || "Umsatz"}, ${geld(eintrag.betrag)}`}
                   checked={eintrag.geprueft}
                   onClick={(event) => event.stopPropagation()}
                   onDoubleClick={(event) => event.stopPropagation()}
@@ -630,11 +671,11 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
               klasse={(eintrag) => eintrag.geprueft ? "" : "offen"}
               spalten={[
                 { key: "datum", titel: "Datum", zelle: (eintrag) => datumDE(eintrag.datum), nowrap: true },
-                { key: "gegenpartei", titel: "Empfänger / Auftraggeber", zelle: (eintrag) => eintrag.gegenpartei || "—" },
-                { key: "betrag", titel: "Betrag", zelle: (eintrag) => <span className={Number(eintrag.betrag) < 0 ? "betrag-negativ" : ""}>{geld(eintrag.betrag)}</span>, ausrichtung: "rechts", nowrap: true },
-                { key: "beleg", titel: "Beleg", zelle: (eintrag) => (eintrag.beleg_anzahl || 0) > 1 ? eintrag.beleg_anzahl + " Belege" : eintrag.beleg_id ? "zugeordnet" : "—", nowrap: true },
+                { key: "gegenpartei", titel: "Name", zelle: (eintrag) => eintrag.gegenpartei || "—" },
+                { key: "betrag", titel: "Betrag", zelle: betragText, ausrichtung: "rechts", nowrap: true },
+                { key: "beleg", titel: "Beleg", zelle: belegText, nowrap: true },
                 { key: "zweck", titel: "Verwendungszweck", zelle: (eintrag) => eintrag.zweck },
-                { key: "geliefert", titel: "StB", zelle: (eintrag) => eintrag.datev_geliefert ? datumDE(eintrag.datev_geliefert) : "offen", nowrap: true },
+                { key: "geliefert", titel: "An StB", zelle: (eintrag) => eintrag.datev_geliefert ? datumDE(eintrag.datev_geliefert) : "nein", nowrap: true },
               ]}
             />
           </div>
@@ -646,14 +687,16 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
               <DateiImportKnopf onFehler={onFehler} className="button" title="Abrechnung importieren" />
               {aktiveAbrObj && (
                 <button type="button" className="secondary nur-desktop-inline" onClick={() => void abrechnungAnDatevSenden(aktiveAbrObj)}>
-                  Abrechnung an DATEV ({aktiveAbrObj.quelle.toUpperCase()})
+                  Abrechnung an DATEV ({kontoName(kategorien, aktiveAbrObj.quelle)})
                 </button>
               )}
             </div>
             {aktiveAbrObj && (
-              <button type="button" className="danger kompakt-knopf nur-desktop-inline" onClick={() => void abrechnungLoeschen()}>
-                Abrechnung löschen
-              </button>
+              <div className="nur-desktop-block">
+                <AktionsMenue titel="Mehr" resetKey={aktiveAbrechnung}>
+                  <button type="button" className="menue-gefahr" onClick={() => void abrechnungLoeschen()}>Abrechnung löschen</button>
+                </AktionsMenue>
+              </div>
             )}
           </div>
           <div className="liste-scroll">
@@ -672,12 +715,22 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
                 setAktiveAbrechnung(eintrag.beleg_id);
                 setAbrMenu({ x: event.clientX, y: event.clientY, eintrag });
               }}
+              karte={(eintrag) => ({
+                titel: eintrag.dateiname,
+                text: `${kontoName(kategorien, eintrag.quelle)} · ${eintrag.von && eintrag.bis ? `${datumDE(eintrag.von)} – ${datumDE(eintrag.bis)}` : datumDE(eintrag.eingang) || "ohne Datum"}`,
+                marken: (
+                  <>
+                    <span className="status-badge gedaempft">{eintrag.zugeordnet} von {eintrag.umsaetze} mit Beleg</span>
+                    <span className="status-badge gedaempft">{eintrag.geprueft} geprüft</span>
+                  </>
+                ),
+              })}
               spalten={[
-                { key: "quelle", titel: "Konto", zelle: (eintrag) => eintrag.quelle.toUpperCase(), nowrap: true },
+                { key: "quelle", titel: "Konto", zelle: (eintrag) => kontoName(kategorien, eintrag.quelle), nowrap: true },
                 { key: "dateiname", titel: "Abrechnungsdatei", zelle: (eintrag) => eintrag.dateiname },
                 { key: "zeitraum", titel: "Zeitraum", zelle: (eintrag) => eintrag.von && eintrag.bis ? `${datumDE(eintrag.von)} – ${datumDE(eintrag.bis)}` : datumDE(eintrag.eingang) || "—", nowrap: true },
                 { key: "umsaetze", titel: "Umsätze", zelle: (eintrag) => `${eintrag.zugeordnet}/${eintrag.umsaetze} Belege · ${eintrag.geprueft} gepr.`, nowrap: true },
-                { key: "stb", titel: "StB", zelle: (eintrag) => eintrag.datev_gesendet ? datumDE(eintrag.datev_gesendet) : `${eintrag.geliefert}/${eintrag.umsaetze}`, nowrap: true },
+                { key: "stb", titel: "An StB", zelle: (eintrag) => eintrag.datev_gesendet ? datumDE(eintrag.datev_gesendet) : `${eintrag.geliefert} von ${eintrag.umsaetze}`, nowrap: true },
               ]}
             />
           </div>
@@ -685,7 +738,7 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
             <div className="menu" style={{ left: abrMenu.x, top: abrMenu.y }} onClick={(event) => event.stopPropagation()}>
               <div className="menu-titel">{abrMenu.eintrag.dateiname}</div>
               <button type="button" onClick={() => void abrechnungAnDatevSenden(abrMenu.eintrag)}>
-                An DATEV senden ({abrMenu.eintrag.quelle.toUpperCase()})
+                An DATEV senden ({kontoName(kategorien, abrMenu.eintrag.quelle)})
               </button>
               <button type="button" onClick={() => { const id = abrMenu.eintrag.beleg_id; setAbrMenu(null); void abrechnungLoeschen(id); }}>
                 Ganze Abrechnung löschen
@@ -728,7 +781,7 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
                       <tr key={vorgang.export_id}>
                         <td>{datumDE(vorgang.zeitpunkt)} {vorgang.zeitpunkt.slice(11, 16)}</td>
                         <td>{vorgang.art === "email" ? "E-Mail" : "ZIP"}</td>
-                        <td>{vorgang.konto ? vorgang.konto.toUpperCase() : "Alle"}</td>
+                        <td>{vorgang.konto ? kontoName(kategorien, vorgang.konto) : "Alle"}</td>
                         <td>{vorgang.zusammenfassung}</td>
                         <td>
                           <div className="actions" style={{ margin: 0, gap: "0.3rem", flexWrap: "wrap" }}>
@@ -738,7 +791,7 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
                               disabled={exportLaedt}
                               onClick={() => void exportWiederholen(vorgang.export_id, konto)}
                             >
-                              {konto ? `Nur ${konto.toUpperCase()}` : "Alle erneut senden"}
+                              {konto ? `Nur ${kontoName(kategorien, konto)}` : "Alle erneut senden"}
                             </button>
                             {!konto && (vorgang.konten || []).length > 1 && (vorgang.konten || []).map((k) => (
                               <button
@@ -748,7 +801,7 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
                                 disabled={exportLaedt}
                                 onClick={() => void exportWiederholen(vorgang.export_id, k)}
                               >
-                                {k === "ausgang" ? "Ausgangsrechn." : k.toUpperCase()}
+                                {k === "ausgang" ? "Ausgangsrechnungen" : kontoName(kategorien, k)}
                               </button>
                             ))}
                           </div>
@@ -780,23 +833,23 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
           className="secondary kompakt-knopf"
           onClick={() => {
             setDetail(false);
-            if (window.innerWidth <= 1024) gehe("/kontozeilen");
+            if (window.innerWidth <= 1024) gehe("/umsaetze");
           }}
         >
           ← Alle Umsätze
         </button>
         <div className="actions" style={{ margin: 0 }}>
           {zeile.vorige_id && (
-            <button type="button" className="secondary kompakt-knopf" onClick={() => gehe("/kontozeilen/" + zeile.vorige_id)}>‹ Vorige</button>
+            <button type="button" className="secondary kompakt-knopf" onClick={() => gehe("/umsaetze/" + zeile.vorige_id)}>‹ Vorige</button>
           )}
           {zeile.naechste_id && (
-            <button type="button" className="secondary kompakt-knopf" onClick={() => gehe("/kontozeilen/" + zeile.naechste_id)}>Nächste ›</button>
+            <button type="button" className="secondary kompakt-knopf" onClick={() => gehe("/umsaetze/" + zeile.naechste_id)}>Nächste ›</button>
           )}
         </div>
       </div>
 
       <fieldset className="block" style={{ marginBottom: "0.6rem" }}>
-        <legend>Kontoumsatz ({zeile.quelle.toUpperCase()})</legend>
+        <legend>Umsatz ({kontoName(kategorien, zeile.quelle)})</legend>
         <p style={{ margin: "0.2rem 0" }}>
           <strong>{datumDE(zeile.datum)}</strong> · <strong>{zeile.gegenpartei || "—"}</strong> ·{" "}
           <strong className={Number(zeile.betrag) < 0 ? "betrag-negativ" : ""}>{geld(zeile.betrag)} {zeile.waehrung}</strong>
@@ -829,7 +882,7 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
               </button>
             )}
             <button type="button" className="menue-gefahr" onClick={() => void umsaetzeLoeschen(zeile.bewegung_id)}>
-              Kontozeile löschen
+              Umsatz löschen
             </button>
           </AktionsMenue>
         </div>
@@ -953,16 +1006,16 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
                   <div style={{ minWidth: 0 }}>
                     <h2 className="dateiname-zeile">{aktiveAbrObj.dateiname}</h2>
                     <p className="hinweis detail-untertitel">
-                      {aktiveAbrObj.quelle.toUpperCase()} · {aktiveAbrObj.zugeordnet}/{aktiveAbrObj.umsaetze} Belege · {aktiveAbrObj.geprueft} geprüft
+                      {kontoName(kategorien, aktiveAbrObj.quelle)} · {aktiveAbrObj.zugeordnet}/{aktiveAbrObj.umsaetze} Belege · {aktiveAbrObj.geprueft} geprüft
                     </p>
                   </div>
                   <div className="haupt-aktionen">
                     <button type="button" className="secondary" onClick={() => void abrechnungAnDatevSenden(aktiveAbrObj)}>
                       An DATEV
                     </button>
-                    <button type="button" className="danger" onClick={() => void abrechnungLoeschen(aktiveAbrObj.beleg_id)}>
-                      Löschen
-                    </button>
+                    <AktionsMenue titel="Mehr" resetKey={aktiveAbrObj.beleg_id}>
+                      <button type="button" className="menue-gefahr" onClick={() => void abrechnungLoeschen(aktiveAbrObj.beleg_id)}>Abrechnung löschen</button>
+                    </AktionsMenue>
                   </div>
                 </div>
               </div>
@@ -975,11 +1028,13 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
                   {gewaehltZeile.zweck && <p className="hinweis detail-untertitel">{gewaehltZeile.zweck}</p>}
                 </div>
                 <div className="actions" style={{ margin: 0 }}>
-                  <button type="button" onClick={() => setDetail(true)}>Belege zuordnen / Prüfen</button>
+                  <button type="button" onClick={() => setDetail(true)}>Belege zuordnen / prüfen</button>
                   {gewaehltZeile.beleg_id && (
                     <LinkIntern href={"/belege/" + gewaehltZeile.beleg_id} className="button secondary">Zum Beleg</LinkIntern>
                   )}
-                  <button type="button" className="danger kompakt-knopf" onClick={() => void umsaetzeLoeschen(gewaehltZeile.bewegung_id)}>Löschen</button>
+                  <AktionsMenue titel="Mehr" resetKey={gewaehltZeile.bewegung_id}>
+                    <button type="button" className="menue-gefahr" onClick={() => void umsaetzeLoeschen(gewaehltZeile.bewegung_id)}>Umsatz löschen</button>
+                  </AktionsMenue>
                 </div>
               </div>
             )}
@@ -989,7 +1044,7 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
       />
       {zeilenMenu && (
         <div className="menu" style={{ left: zeilenMenu.x, top: zeilenMenu.y }} onClick={(event) => event.stopPropagation()}>
-          <div className="menu-titel">{zeilenMenu.ids.length === 1 ? "Kontozeile" : `${zeilenMenu.ids.length} Kontozeilen`}</div>
+          <div className="menu-titel">{zeilenMenu.ids.length === 1 ? "Umsatz" : `${zeilenMenu.ids.length} Umsätze`}</div>
           <button type="button" disabled={zeilenMitBeleg.length === 0} onClick={() => void zeilenLoesen(zeilenMitBeleg)}>
             {zeilenMitBeleg.length > 1 ? `Verknüpfungen lösen (${zeilenMitBeleg.length})` : "Verknüpfung lösen"}
           </button>

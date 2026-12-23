@@ -204,7 +204,7 @@ export function ScanSeite({ onFehler }: { onFehler: (text: string) => void }) {
         <div className="scan-fertig">
           <span>Scan als Beleg importiert.</span>
           <button type="button" onClick={() => gehe("/belege/" + fertigId)}>
-            In Belegbearbeitung öffnen
+            Beleg öffnen
           </button>
         </div>
       )}

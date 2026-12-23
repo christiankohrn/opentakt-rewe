@@ -5,15 +5,17 @@ import { BelegeSeite } from "./Belege";
 import { type Benutzer } from "./Benutzer";
 import { KundenSeite } from "./Kunden";
 import { KontozeilenSeite } from "./Kontozeilen";
+import { UebersichtSeite } from "./Uebersicht";
 import { EinstellungenSeite } from "./Optionen";
 import { RechnungenSeite } from "./Rechnungen";
 import { Ablegen, DateiImportKnopf, PostfachAbrufKnopf } from "./Ablegen";
 import { ScanSeite } from "./Scan";
 import { KontoSeite } from "./Konto";
 import { PasswortSetzen, PasswortVergessen } from "./Zugang";
-import { IconAbmelden, IconBeleg, IconGear, IconKonto, IconKontozeilen, IconKunden, IconMoon, IconRechnung, IconScan, IconSun, IconUpload } from "./icons";
+import { IconAbmelden, IconBeleg, IconGear, IconKonto, IconKunden, IconMehr, IconMoon, IconRechnung, IconScan, IconSun, IconUebersicht, IconKontozeilen, IconUpload } from "./icons";
 import { PRODUCT_NAME } from "./brand";
-import { LinkIntern, routeLesen } from "./nav";
+import { fragen } from "./dialog";
+import { LinkIntern, ROUTE, darfVerlassen, routeLesen } from "./nav";
 import { useTheme } from "./theme";
 
 function Fehler({ text, onSchliessen }: { text: string; onSchliessen?: () => void }) {
@@ -44,8 +46,8 @@ export function App() {
       setRoute(routeLesen());
       setFehler("");
     };
-    window.addEventListener("popstate", neu);
-    return () => window.removeEventListener("popstate", neu);
+    window.addEventListener(ROUTE, neu);
+    return () => window.removeEventListener(ROUTE, neu);
   }, []);
 
   useEffect(() => {
@@ -56,7 +58,8 @@ export function App() {
   }, [route.seite, route.id, route.neu]);
 
   async function abmelden(mitRueckfrage: boolean) {
-    if (mitRueckfrage && !window.confirm("Jetzt abmelden?")) return;
+    if (!(await darfVerlassen())) return;
+    if (mitRueckfrage && !(await fragen({ titel: "Jetzt abmelden?", ja: "Abmelden" }))) return;
     await api("/api/auth/logout", { method: "POST" });
     setBenutzer(null);
   }
@@ -80,11 +83,12 @@ export function App() {
           <span className="navi-benutzer">{benutzer.name || benutzer.benutzername}</span>
         </div>
         <div className="navi-scroll">
+          <LinkIntern href="/uebersicht" className={`navi-link ${route.seite === "uebersicht" ? "active" : ""}`}><IconUebersicht className="navi-icon" />Übersicht</LinkIntern>
           <LinkIntern href="/rechnungen" className={`navi-link ${route.seite === "rechnungen" ? "active" : ""}`}><IconRechnung className="navi-icon" />Rechnungen</LinkIntern>
           <LinkIntern href="/kunden" className={`navi-link ${route.seite === "kunden" ? "active" : ""}`}><IconKunden className="navi-icon" />Kunden</LinkIntern>
-          <LinkIntern href="/belege" className={`navi-link ${route.seite === "belege" ? "active" : ""}`}><IconBeleg className="navi-icon" />Belegbearbeitung</LinkIntern>
+          <LinkIntern href="/belege" className={`navi-link ${route.seite === "belege" ? "active" : ""}`}><IconBeleg className="navi-icon" />Belege</LinkIntern>
           <LinkIntern href="/scan" className={`navi-link ${route.seite === "scan" ? "active" : ""}`}><IconScan className="navi-icon" />Scannen</LinkIntern>
-          <LinkIntern href="/kontozeilen" className={`navi-link ${route.seite === "kontozeilen" ? "active" : ""}`}><IconKontozeilen className="navi-icon" />Kontozeilen</LinkIntern>
+          <LinkIntern href="/umsaetze" className={`navi-link ${route.seite === "umsaetze" ? "active" : ""}`}><IconKontozeilen className="navi-icon" />Umsätze</LinkIntern>
           <LinkIntern href="/einstellungen" className={`navi-link ${route.seite === "einstellungen" ? "active" : ""}`}><IconGear className="navi-icon" />Einstellungen</LinkIntern>
         </div>
         <div className="navi-fuss">
@@ -113,11 +117,12 @@ export function App() {
       </header>
       <main ref={mainRef}>
         <Fehler text={fehler} onSchliessen={() => setFehler("")} />
+        {route.seite === "uebersicht" && <UebersichtSeite onFehler={setFehler} />}
         {route.seite === "rechnungen" && <RechnungenSeite rechnungId={route.id} onFehler={setFehler} />}
         {route.seite === "kunden" && <KundenSeite kundeId={route.id} neu={route.neu} onFehler={setFehler} />}
         {route.seite === "belege" && <BelegeSeite belegId={route.id} onFehler={setFehler} />}
         {route.seite === "scan" && <ScanSeite onFehler={setFehler} />}
-        {route.seite === "kontozeilen" && <KontozeilenSeite bewegungId={route.id} onFehler={setFehler} />}
+        {route.seite === "umsaetze" && <KontozeilenSeite bewegungId={route.id} onFehler={setFehler} />}
         {route.seite === "einstellungen" && <EinstellungenSeite onFehler={setFehler} istAdmin={istAdmin} aktuell={benutzer} />}
         {route.seite === "konto" && <KontoSeite benutzer={benutzer} onFehler={setFehler} />}
       </main>
@@ -126,16 +131,45 @@ export function App() {
   );
 }
 
+/** Sechs Plätze passen lesbar nebeneinander. Was seltener gebraucht wird, liegt unter „Mehr“. */
 function MobilUnten({ seite }: { seite: string }) {
+  const [offen, setOffen] = useState(false);
+  const leiste = useRef<HTMLElement>(null);
+  const inMehr = seite === "kunden" || seite === "einstellungen";
+
+  useEffect(() => { setOffen(false); }, [seite]);
+
+  useEffect(() => {
+    if (!offen) return;
+    function ausserhalb(event: PointerEvent) {
+      if (!leiste.current?.contains(event.target as Node)) setOffen(false);
+    }
+    function taste(event: KeyboardEvent) {
+      if (event.key === "Escape") setOffen(false);
+    }
+    document.addEventListener("pointerdown", ausserhalb);
+    document.addEventListener("keydown", taste);
+    return () => {
+      document.removeEventListener("pointerdown", ausserhalb);
+      document.removeEventListener("keydown", taste);
+    };
+  }, [offen]);
+
   return (
-    <nav className="mobil-unten" aria-label="Hauptnavigation">
+    <nav className="mobil-unten" aria-label="Hauptnavigation" ref={leiste}>
+      {offen && (
+        <div className="mobil-mehr" id="mobil-mehr" onClick={() => setOffen(false)}>
+          <LinkIntern href="/kunden" className={seite === "kunden" ? "active" : ""}><IconKunden />Kunden</LinkIntern>
+          <LinkIntern href="/einstellungen" className={seite === "einstellungen" ? "active" : ""}><IconGear />Einstellungen</LinkIntern>
+        </div>
+      )}
       <div className="mobil-unten-leiste">
+        <LinkIntern href="/uebersicht" className={seite === "uebersicht" ? "active" : ""}><IconUebersicht /><span>Übersicht</span></LinkIntern>
         <LinkIntern href="/rechnungen" className={seite === "rechnungen" ? "active" : ""}><IconRechnung /><span>Rechnungen</span></LinkIntern>
-        <LinkIntern href="/kunden" className={seite === "kunden" ? "active" : ""}><IconKunden /><span>Kunden</span></LinkIntern>
         <LinkIntern href="/belege" className={seite === "belege" ? "active" : ""}><IconBeleg /><span>Belege</span></LinkIntern>
         <LinkIntern href="/scan" className={seite === "scan" ? "active" : ""}><IconScan /><span>Scannen</span></LinkIntern>
-        <LinkIntern href="/kontozeilen" className={seite === "kontozeilen" ? "active" : ""}><IconKontozeilen /><span>Kontozeilen</span></LinkIntern>
-        <LinkIntern href="/einstellungen" className={seite === "einstellungen" ? "active" : ""}><IconGear /><span>Einstellungen</span></LinkIntern>
+        <LinkIntern href="/umsaetze" className={seite === "umsaetze" ? "active" : ""}><IconKontozeilen /><span>Umsätze</span></LinkIntern>
+        <button type="button" className={inMehr ? "active" : ""} aria-expanded={offen} aria-controls="mobil-mehr" onClick={() => setOffen((bisher) => !bisher)}><IconMehr /><span>Mehr</span></button>
       </div>
     </nav>
   );

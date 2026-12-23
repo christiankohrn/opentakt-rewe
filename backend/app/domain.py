@@ -205,6 +205,21 @@ def setze_zahlung(rechnung: Rechnung, betrag: Decimal, datum: date) -> None:
     rechnung.bezahlt_am = datum
 
 
+def faellig_am(rechnung: Rechnung, ziel_tage: int) -> date | None:
+    """Zahlungsziel einer gestellten Rechnung. Entwürfe und Stornos haben keins."""
+    if not rechnung.rechnungs_nr or rechnung.storno_zu_rechnung_id:
+        return None
+    return rechnung.datum + timedelta(days=ziel_tage)
+
+
+def ist_ueberfaellig(rechnung: Rechnung, ziel_tage: int, heute: date) -> bool:
+    """Offen und Ziel verstrichen. Eine Teilzahlung ändert daran nichts, das Archiv zählt nicht."""
+    ziel = faellig_am(rechnung, ziel_tage)
+    if ziel is None or rechnung.archiv or heute <= ziel:
+        return False
+    return runde_geld(Decimal(rechnung.bezahlt or 0)) < runde_geld(Decimal(rechnung.brutto or 0))
+
+
 def setze_wiedervorlage(rechnung: Rechnung, termin: date | None, monate: int | None) -> None:
     rechnung.wiedervorlage_termin = termin
     rechnung.wiederholung_monate = monate

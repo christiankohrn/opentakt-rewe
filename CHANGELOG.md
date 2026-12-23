@@ -4,6 +4,15 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Ve
 
 ## [Unreleased]
 
+- Neue Startseite „Übersicht“: überfällige und offene Rechnungen, Entwürfe, ungeprüfte Umsätze, Umsätze ohne Beleg und Belege ohne Umsatz. Jede Kachel öffnet die passend gefilterte Liste
+- Überfällige Rechnungen sind in Liste, Kundenakte und Rechnung rot und mit Text gekennzeichnet. Fällig wird eine Rechnung nach dem Zahlungsziel aus den Stammdaten; Entwürfe, Stornos und Archiv zählen nicht. Die Rechnungsliste lässt sich auf offen, überfällig und Entwürfe eingrenzen
+- Ungespeicherte Änderungen an Kunden, Rechnungen und Belegen gehen nicht mehr still verloren: Beim Wechsel, bei Zurück und beim Schließen des Tabs fragt die App nach. Aktionen in einer Rechnung (senden, bezahlen, stornieren, Kunde wechseln) sichern offene Eingaben vorher
+- Rückfragen erscheinen im eigenen Design und sagen, was passiert. „Per E-Mail senden“ nennt vorher den Empfänger
+- Auf dem Handy sind Rechnungen, Kunden, Belege und Umsätze Karten mit Betrag und Status ohne seitliches Scrollen. Die untere Leiste zeigt sechs lesbare Punkte, Kunden und Einstellungen liegen unter „Mehr“
+- Einheitliche Begriffe: „Belege“ statt Belegbearbeitung, „Umsätze“ statt Kontozeilen (Adresse jetzt `/umsaetze`, `/kontozeilen` führt weiter dorthin). Zahlung und Übergabe an den Steuerberater stehen in getrennten Spalten, das Häkchen bei den Umsätzen heißt „Geprüft“
+- Hauptknopf ist, was als Nächstes ansteht: beim Bearbeiten „Speichern“, in der PDF-Vorschau „Per E-Mail senden“. Löschen liegt unter „Mehr“
+- Der gewählte Reiter der Einstellungen steht in der Adresse und bleibt beim Neuladen erhalten, auch nach einem Update
+- Größere Schrift an den kleinsten Stellen und kräftigere Farben für bessere Lesbarkeit, hell und dunkel
 - Der Update-Bereich zeigt oben nur noch, ob etwas zu tun ist, und den passenden Knopf. Versionen, Zeiten und Quelle stehen unter Details. Nach einem Update bleibt kein altes Prüfergebnis mehr stehen, und die Seite lädt nach dem Neustart des Dienstes zuverlässig neu
 - Beim Postfach-Import lassen sich Anhänge je Geschäftspartner nach Dateiname ausschließen (Muster unter Einstellungen → Partner); z. B. Zins-/Saldo-PDFs neben der eigentlichen Rechnung
 - Passkey-Anmeldung mit 1Password & Synchronized Passkeys repariert (`allowCredentials: []` für Discoverable Credentials statt zufälliger Dummy-IDs, `residentKey: required`, gespeicherte `transports`), serverseitige PDF-/Textvorschau via PyMuPDF gegen iOS-Safari-Speicherabstürze bei Brother-JBIG2-Scans, direkter Abrechnungs-Aufruf auf dem iPhone, ruhiges Tabellendesign ohne Sonderformatierung der ersten Spalte sowie aufgeräumte Einstellungen (Stammdaten, Benutzer, Verbindungen)

@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -10,7 +10,9 @@ from app.domain import (
     add_months,
     berechne,
     bereite_druck,
+    faellig_am,
     format_euro,
+    ist_ueberfaellig,
     kopiere_rechnung,
     mahnung_daten,
     mwst_satz,
@@ -24,9 +26,9 @@ from app.domain import (
     zaehler_holen,
 )
 from app.epc import epc_payload
-from app.models import Kunde, Option, Position, Rechnung
-from app.routes import rechnungen, rechnungen_filtern, rechnungen_summen
-from app.seller import bank
+from app.models import Beleg, Bewegung, Kunde, Option, Position, Rechnung
+from app.routes import rechnungen, rechnungen_filtern, rechnungen_summen, uebersicht
+from app.seller import bank, stammdaten_lesen, stammdaten_schreiben
 
 
 @pytest.fixture()
@@ -311,6 +313,107 @@ def test_liste_aktuell_laesst_bezahlt_und_archiv_weg(session):
     summen_archiv_filter = rechnungen_summen(name="Alpha", db=session, _=None)
     assert Decimal(summen_archiv_filter["offen"]) == Decimal("15")
     assert Decimal(summen_archiv_filter["zu_berechnen"]) == Decimal("10")
+
+
+def _rechnungen_zum_ziel(session, ziel_tage):
+    """Je ein Fall pro Regel. Das Ziel ist bei „spaet“ seit einem Tag vorbei, bei „heute“ genau heute."""
+    heute = date.today()
+    spaet = heute - timedelta(days=ziel_tage + 1)
+    faelle = {
+        "spaet": dict(datum=spaet, rechnungs_nr="26.10", brutto=Decimal("100")),
+        "teilbezahlt": dict(datum=spaet, rechnungs_nr="26.11", brutto=Decimal("100"), bezahlt=Decimal("40")),
+        "heute": dict(datum=heute - timedelta(days=ziel_tage), rechnungs_nr="26.12", brutto=Decimal("100")),
+        # 10,01 € netto ergeben 11,9119 € brutto, gezahlt werden 11,91 €.
+        "auf_den_cent": dict(datum=spaet, rechnungs_nr="26.13", brutto=Decimal("11.9119"), bezahlt=Decimal("11.91")),
+        "bezahlt": dict(datum=spaet, rechnungs_nr="26.14", brutto=Decimal("100"), bezahlt=Decimal("100")),
+        "archiv": dict(datum=spaet, rechnungs_nr="26.15", brutto=Decimal("100"), archiv=True),
+        "entwurf": dict(datum=spaet, brutto=Decimal("50")),
+    }
+    ergebnis = {}
+    for name, werte in faelle.items():
+        ergebnis[name] = Rechnung(name1=name, **werte)
+        session.add(ergebnis[name])
+    session.flush()
+    # Storno, dessen Erstattung noch aussteht: negativer Betrag, nicht ausgeglichen.
+    ergebnis["storno"] = Rechnung(
+        name1="storno", datum=spaet, rechnungs_nr="26.16", brutto=Decimal("-100"), bezahlt=Decimal("-150"),
+        storno_zu_rechnung_id=ergebnis["bezahlt"].rechnungs_id,
+    )
+    session.add(ergebnis["storno"])
+    session.flush()
+    return ergebnis
+
+
+@pytest.mark.parametrize("ziel_tage", [10, 30])
+def test_ueberfaellig_regel_und_liste_sind_gleich(session, ziel_tage):
+    stammdaten_schreiben(session, {"zahlungsziel_tage": ziel_tage})
+    assert stammdaten_lesen(session).zahlungsziel_tage == ziel_tage
+    faelle = _rechnungen_zum_ziel(session, ziel_tage)
+    erwartet = {"spaet", "teilbezahlt"}
+
+    assert {name for name, r in faelle.items() if ist_ueberfaellig(r, ziel_tage, date.today())} == erwartet
+    seite = rechnungen(ansicht="ueberfaellig", db=session, _=None)
+    assert {zeile["name1"] for zeile in seite["zeilen"]} == erwartet
+    assert Decimal(seite["sichtbar_offen"]) == Decimal("160")
+    assert all(zeile["ueberfaellig"] for zeile in seite["zeilen"])
+
+    alle = {zeile["name1"]: zeile for zeile in rechnungen(ansicht="alle", db=session, _=None)["zeilen"]}
+    assert {name for name, zeile in alle.items() if zeile["ueberfaellig"]} == erwartet
+    assert alle["heute"]["faellig_am"] == date.today().isoformat()
+    assert alle["entwurf"]["faellig_am"] is None and alle["storno"]["faellig_am"] is None
+    assert faellig_am(faelle["spaet"], ziel_tage) == date.today() - timedelta(days=1)
+
+
+def test_uebersicht_zaehlt_wie_die_listen(session):
+    faelle = _rechnungen_zum_ziel(session, 10)
+    faelle["bezahlt"].wiedervorlage_termin = date.today()
+    faelle["heute"].wiedervorlage_termin = date.today() + timedelta(days=1)
+    # Ein Storno-Entwurf ist ausgeglichen, mindert aber die Summe der Entwürfe.
+    faelle["bezahlt"].positionen.append(Position(menge=Decimal("1"), preis=Decimal("100"), bezeichnung="Hosting", pos_nr=0))
+    storno_entwurf = storniere(session, faelle["bezahlt"], date.today())
+    assert storno_entwurf.brutto == storno_entwurf.bezahlt < 0
+
+    def beleg(nr, **werte):
+        zeile = Beleg(sha256=str(nr) * 64, dateiname=f"{nr}.pdf", datei=f"{nr}.pdf", erstellt=datetime(2026, 12, 1), **werte)
+        session.add(zeile)
+        session.flush()
+        return zeile
+
+    zugeordnet = beleg(1, partner="Alpha")
+    beleg(2, partner="Beta")
+    beleg(3, art="abrechnung")
+    for nr, (geprueft, beleg_id) in enumerate([(True, zugeordnet.beleg_id), (False, None), (False, None)]):
+        session.add(Bewegung(
+            quelle="bank", datum=date(2026, 12, 1), betrag=Decimal("-5"), fingerabdruck=str(nr) * 64,
+            geprueft=geprueft, beleg_id=beleg_id,
+        ))
+    session.flush()
+
+    session.commit()
+    zahlen = uebersicht(db=session, _=None)
+    assert not session.new and not session.dirty
+    for ansicht in ("offen", "ueberfaellig", "entwuerfe"):
+        seite = rechnungen(ansicht=ansicht, db=session, _=None)
+        assert zahlen[ansicht]["anzahl"] == seite["gesamt"], ansicht
+        if ansicht != "entwuerfe":
+            assert zahlen[ansicht]["summe"] == seite["sichtbar_offen"], ansicht
+    assert zahlen["offen"] == {"anzahl": 3, "summe": "260"}
+    assert zahlen["ueberfaellig"] == {"anzahl": 2, "summe": "160"}
+    assert zahlen["entwuerfe"] == {"anzahl": 2, "summe": rechnungen_summen(db=session, _=None)["zu_berechnen"]}
+    assert Decimal(zahlen["entwuerfe"]["summe"]) == Decimal("50") + storno_entwurf.brutto
+    assert zahlen["serie"] == rechnungen(ansicht="serie", db=session, _=None)["gesamt"] == 1
+    assert zahlen["umsaetze_ungeprueft"] == 2
+    assert zahlen["umsaetze_ohne_beleg"] == 2
+    assert zahlen["belege_ohne_umsatz"] == 1
+
+
+def test_uebersicht_braucht_anmeldung():
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    # Ohne "with": der Start der App (Datenbank, Migration) soll hier nicht laufen.
+    assert TestClient(app).get("/api/uebersicht").status_code == 401
 
 
 def test_sortierung_entwurf_dann_nummer_und_seite(session):
