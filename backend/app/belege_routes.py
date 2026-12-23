@@ -222,7 +222,7 @@ def bewegungen_liste(konto: str = "", session: Session = Depends(get_db)) -> lis
 def bewegung_lesen(bewegung_id: int, konto: str = "", alle_belege: bool = False, session: Session = Depends(get_db)) -> dict:
     bewegung = session.get(Bewegung, bewegung_id)
     if bewegung is None:
-        raise HTTPException(status_code=404, detail="Bewegung nicht gefunden.")
+        raise HTTPException(status_code=404, detail="Umsatz nicht gefunden.")
     daten = bewegung_dict(bewegung, _karten(session), beleg_anzahlen(session).get(bewegung_id, 0))
     daten.update(beleg_gruppen(session, bewegung, alle=alle_belege))
     daten["naechste_id"] = naechste_bewegung(session, bewegung_id, konto)
@@ -234,7 +234,7 @@ def bewegung_lesen(bewegung_id: int, konto: str = "", alle_belege: bool = False,
 def bewegung_geprueft(bewegung_id: int, body: GeprueftIn, session: Session = Depends(get_db)) -> dict:
     bewegung = session.get(Bewegung, bewegung_id)
     if bewegung is None:
-        raise HTTPException(status_code=404, detail="Bewegung nicht gefunden.")
+        raise HTTPException(status_code=404, detail="Umsatz nicht gefunden.")
     bewegung.geprueft = body.geprueft
     return {"geprueft": bool(bewegung.geprueft)}
 
@@ -243,7 +243,7 @@ def bewegung_geprueft(bewegung_id: int, body: GeprueftIn, session: Session = Dep
 def bewegung_weiter(bewegung_id: int, body: ZeileIn, session: Session = Depends(get_db)) -> dict:
     bewegung = session.get(Bewegung, bewegung_id)
     if bewegung is None:
-        raise HTTPException(status_code=404, detail="Bewegung nicht gefunden.")
+        raise HTTPException(status_code=404, detail="Umsatz nicht gefunden.")
     try:
         if body.beleg_ids is not None:
             setze_belege(session, bewegung_id, body.beleg_ids)

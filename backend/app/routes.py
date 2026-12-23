@@ -162,6 +162,15 @@ def _storno_nr(session: Session, rechnung: Rechnung) -> str | None:
     return original.rechnungs_nr if original is not None else None
 
 
+def _rechnung_antwort(session: Session, rechnung: Rechnung) -> dict:
+    return rechnung_dict(
+        rechnung,
+        mit_positionen=True,
+        storno_zu_nr=_storno_nr(session, rechnung),
+        ziel_tage=stammdaten_lesen(session).zahlungsziel_tage,
+    )
+
+
 def _pdf_response(pdf: bytes, dateiname: str) -> Response:
     return Response(
         content=pdf,
@@ -697,7 +706,20 @@ def _entwurf():
     return or_(Rechnung.rechnungs_nr.is_(None), Rechnung.rechnungs_nr == "")
 
 
-def rechnungen_filtern(ansicht: str, name: str, position: str, kunde_id: int | None):
+def _unbezahlt():
+    """Gestellt und auf den Cent noch nicht ausgeglichen. Ein Storno ist keine Forderung."""
+    return and_(
+        Rechnung.archiv.is_(False),
+        ~_entwurf(),
+        Rechnung.storno_zu_rechnung_id.is_(None),
+        func.round(Rechnung.bezahlt, 2) < func.round(Rechnung.brutto, 2),
+    )
+
+
+ANSICHTEN = {"aktuell", "offen", "ueberfaellig", "entwuerfe", "serie", "alle", "archiv"}
+
+
+def rechnungen_filtern(ansicht: str, name: str, position: str, kunde_id: int | None, ziel_tage: int = 0):
     stmt = select(Rechnung)
     if kunde_id is not None:
         stmt = stmt.where(Rechnung.kunde_id == kunde_id)
@@ -710,6 +732,15 @@ def rechnungen_filtern(ansicht: str, name: str, position: str, kunde_id: int | N
         stmt = stmt.where(Rechnung.rechnungs_id.in_(treffer))
     if ansicht == "archiv":
         stmt = stmt.where(Rechnung.archiv.is_(True))
+    elif ansicht == "offen":
+        stmt = stmt.where(_unbezahlt())
+    elif ansicht == "ueberfaellig":
+        # Gleiche Regel wie domain.ist_ueberfaellig, hier als Abfrage.
+        stmt = stmt.where(_unbezahlt(), Rechnung.datum < date.today() - timedelta(days=ziel_tage))
+    elif ansicht == "entwuerfe":
+        stmt = stmt.where(Rechnung.archiv.is_(False), _entwurf())
+    elif ansicht == "serie":
+        stmt = stmt.where(Rechnung.wiedervorlage_termin <= date.today())
     elif ansicht != "alle":
         stmt = stmt.where(Rechnung.archiv.is_(False), or_(_entwurf(), Rechnung.bezahlt < Rechnung.brutto))
     return stmt
@@ -934,13 +965,14 @@ def rechnungen(
     db: Session = Depends(get_db),
     _: Benutzer = Depends(require_login),
 ) -> dict:
-    if ansicht not in {"aktuell", "alle", "archiv"}:
-        raise HTTPException(status_code=400, detail="Ansicht ist aktuell, alle oder archiv.")
+    if ansicht not in ANSICHTEN:
+        raise HTTPException(status_code=400, detail="Diese Ansicht gibt es nicht.")
     if spalte not in _SPALTEN or richtung not in {"auf", "ab"}:
         raise HTTPException(status_code=400, detail="Sortierung ist ungültig.")
     if offset < 0 or not 1 <= limit <= 200:
         raise HTTPException(status_code=400, detail="Seite ist ungültig.")
-    basis = rechnungen_filtern(ansicht, name, position, kunde_id)
+    ziel_tage = stammdaten_lesen(db).zahlungsziel_tage
+    basis = rechnungen_filtern(ansicht, name, position, kunde_id, ziel_tage)
     unter = basis.subquery()
     gesamt = db.scalar(select(func.count()).select_from(unter)) or 0
     summe, offen_betrag = db.execute(select(
@@ -954,7 +986,7 @@ def rechnungen(
         .limit(limit)
     )
     return {
-        "zeilen": [rechnung_dict(rechnung) for rechnung in db.scalars(stmt).all()],
+        "zeilen": [rechnung_dict(rechnung, ziel_tage=ziel_tage) for rechnung in db.scalars(stmt).all()],
         "gesamt": int(gesamt),
         "sichtbar_summe": geld(summe),
         "sichtbar_offen": geld(offen_betrag),
@@ -981,7 +1013,42 @@ def rechnungen_summen(
         else_=0,
     )), 0)
     zeile = db.execute(select(offen, zu_berechnen)).one()
-    return {"offen": geld(zeile[0]), "zu_berechnen": geld(zeile[1])}
+    spaet = _anzahl_und_offen(db, "ueberfaellig", name, position, kunde_id)
+    return {"offen": geld(zeile[0]), "zu_berechnen": geld(zeile[1]), "ueberfaellig": spaet}
+
+
+def _anzahl_und_offen(db: Session, ansicht: str, name: str = "", position: str = "", kunde_id: int | None = None) -> dict:
+    ziel_tage = stammdaten_lesen(db).zahlungsziel_tage
+    unter = rechnungen_filtern(ansicht, name, position, kunde_id, ziel_tage).subquery()
+    anzahl, summe = db.execute(select(
+        func.count(),
+        func.coalesce(func.sum(unter.c.brutto - unter.c.bezahlt), 0),
+    ).select_from(unter)).one()
+    return {"anzahl": int(anzahl), "summe": geld(summe)}
+
+
+@router.get("/uebersicht")
+def uebersicht(db: Session = Depends(get_db), _: Benutzer = Depends(require_login)) -> dict:
+    """Zahlen der Startseite. Jede passt zu der Liste, die sich dahinter öffnet.
+
+    Nur lesend: Belege und Umsätze gleicht jeder Import ab, nicht das Öffnen der Startseite.
+    """
+    from app.belege import stand
+
+    belege = stand(db)
+    return {
+        "offen": _anzahl_und_offen(db, "offen"),
+        "ueberfaellig": _anzahl_und_offen(db, "ueberfaellig"),
+        # Beim Entwurf zählt der Rechnungsbetrag, wie in der Fußzeile der Liste.
+        "entwuerfe": {
+            "anzahl": _anzahl_und_offen(db, "entwuerfe")["anzahl"],
+            "summe": rechnungen_summen(db=db, _=_)["zu_berechnen"],
+        },
+        "serie": _anzahl_und_offen(db, "serie")["anzahl"],
+        "umsaetze_ungeprueft": belege["bewegungen_ungeprueft"],
+        "umsaetze_ohne_beleg": belege["bewegungen_ohne_beleg"],
+        "belege_ohne_umsatz": belege["belege_ohne_bewegung"],
+    }
 
 
 @router.post("/rechnungen")
@@ -1037,7 +1104,7 @@ def rechnung_vorschau_seite(
 @router.get("/rechnungen/{rechnungs_id}")
 def rechnung_lesen(rechnungs_id: int, db: Session = Depends(get_db), _: Benutzer = Depends(require_login)) -> dict:
     rechnung = _rechnung(db, rechnungs_id)
-    return rechnung_dict(rechnung, mit_positionen=True, storno_zu_nr=_storno_nr(db, rechnung))
+    return _rechnung_antwort(db, rechnung)
 
 
 @router.put("/rechnungen/{rechnungs_id}")
@@ -1050,7 +1117,7 @@ def rechnung_speichern(rechnungs_id: int, body: RechnungIn, db: Session = Depend
     ersetze_positionen(db, rechnung, body.positionen)
     db.flush()
     rechnung = _rechnung(db, rechnungs_id)
-    return rechnung_dict(rechnung, mit_positionen=True, storno_zu_nr=_storno_nr(db, rechnung))
+    return _rechnung_antwort(db, rechnung)
 
 
 @router.delete("/rechnungen/{rechnungs_id}")
@@ -1070,7 +1137,7 @@ def rechnung_kunde(rechnungs_id: int, body: KundeWahl, db: Session = Depends(get
     kunde = _kunde(db, body.kunde_id) if body.kunde_id else None
     setze_kunde(rechnung, kunde, body.ueberschreiben)
     db.flush()
-    return rechnung_dict(_rechnung(db, rechnungs_id), mit_positionen=True, storno_zu_nr=_storno_nr(db, rechnung))
+    return _rechnung_antwort(db, _rechnung(db, rechnungs_id))
 
 
 @router.post("/rechnungen/{rechnungs_id}/kopie")
@@ -1092,7 +1159,7 @@ def rechnung_zahlung(rechnungs_id: int, body: ZahlungIn, db: Session = Depends(g
     rechnung = _rechnung(db, rechnungs_id)
     setze_zahlung(rechnung, body.betrag, body.datum)
     db.flush()
-    return rechnung_dict(rechnung, mit_positionen=True, storno_zu_nr=_storno_nr(db, rechnung))
+    return _rechnung_antwort(db, rechnung)
 
 
 @router.post("/rechnungen/{rechnungs_id}/wiedervorlage")
@@ -1100,7 +1167,7 @@ def rechnung_wiedervorlage(rechnungs_id: int, body: WiedervorlageIn, db: Session
     rechnung = _rechnung(db, rechnungs_id)
     setze_wiedervorlage(rechnung, body.termin, body.monate)
     db.flush()
-    return rechnung_dict(rechnung, mit_positionen=True, storno_zu_nr=_storno_nr(db, rechnung))
+    return _rechnung_antwort(db, rechnung)
 
 
 @router.post("/rechnungen/{rechnungs_id}/drucken")

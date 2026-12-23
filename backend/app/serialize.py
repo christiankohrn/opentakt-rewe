@@ -1,5 +1,7 @@
+from datetime import date
 from decimal import Decimal
 
+from app.domain import faellig_am, ist_ueberfaellig
 from app.models import Kunde, Position, Rechnung
 
 
@@ -54,7 +56,12 @@ def kunde_dict(kunde: Kunde) -> dict:
     }
 
 
-def rechnung_dict(rechnung: Rechnung, mit_positionen: bool = False, storno_zu_nr: str | None = None) -> dict:
+def rechnung_dict(
+    rechnung: Rechnung,
+    mit_positionen: bool = False,
+    storno_zu_nr: str | None = None,
+    ziel_tage: int | None = None,
+) -> dict:
     daten = {
         "rechnungs_id": rechnung.rechnungs_id,
         "datum": iso(rechnung.datum),
@@ -83,6 +90,9 @@ def rechnung_dict(rechnung: Rechnung, mit_positionen: bool = False, storno_zu_nr
         "datev_gesendet": iso(rechnung.datev_gesendet),
         "email": rechnung.kunde.email if rechnung.kunde is not None else None,
     }
+    if ziel_tage is not None:
+        daten["faellig_am"] = iso(faellig_am(rechnung, ziel_tage))
+        daten["ueberfaellig"] = ist_ueberfaellig(rechnung, ziel_tage, date.today())
     if mit_positionen:
         daten["positionen"] = [position_dict(position) for position in sorted(
             rechnung.positionen,

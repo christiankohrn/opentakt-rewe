@@ -530,7 +530,7 @@ def _passt(
 def setze_belege(session: Session, bewegung_id: int, beleg_ids: list[int]) -> Bewegung:
     bewegung = session.get(Bewegung, bewegung_id)
     if bewegung is None:
-        raise ValueError("Bewegung nicht gefunden.")
+        raise ValueError("Umsatz nicht gefunden.")
     for link in list(session.scalars(select(BewegungBeleg).where(BewegungBeleg.bewegung_id == bewegung_id))):
         session.delete(link)
     bewegung.beleg_id = None
@@ -630,7 +630,7 @@ def entfernen(session: Session, beleg_id: int) -> None:
 def bewegung_entfernen(session: Session, bewegung_id: int) -> None:
     bewegung = session.get(Bewegung, bewegung_id)
     if bewegung is None:
-        raise ValueError("Bewegung nicht gefunden.")
+        raise ValueError("Umsatz nicht gefunden.")
     for link in list(session.scalars(select(BewegungBeleg).where(BewegungBeleg.bewegung_id == bewegung_id))):
         session.delete(link)
     session.flush()
@@ -961,6 +961,7 @@ def stand(session: Session) -> dict:
     return {
         "bewegungen": len(bewegungen),
         "bewegungen_ohne_beleg": len(ohne),
+        "bewegungen_ungeprueft": sum(1 for bewegung in bewegungen if not bewegung.geprueft),
         "bewegungen_ungeliefert": len(ungeliefert_bew),
         "belege": len(belege),
         "abrechnungen": len(abrechnungen),

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { startRegistration } from "@simplewebauthn/browser";
 import { ApiFehler, api } from "./api";
+import { fragen } from "./dialog";
 
 type Passkey = {
   passkey_id: number;
@@ -145,7 +146,7 @@ export function SicherheitEinstellungen({ onFehler }: { onFehler: (text: string)
   }
 
   async function loeschen(passkey: Passkey) {
-    if (!window.confirm(`Passkey „${passkey.name}“ entfernen?`)) return;
+    if (!(await fragen({ titel: `Passkey „${passkey.name}“ entfernen?`, text: "Die Anmeldung damit geht danach nicht mehr.", ja: "Entfernen", gefahr: true }))) return;
     try {
       await api(`/api/sicherheit/passkeys/${passkey.passkey_id}`, { method: "DELETE" });
       setHinweis("Passkey entfernt.");

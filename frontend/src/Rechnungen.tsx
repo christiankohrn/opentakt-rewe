@@ -1,7 +1,9 @@
 import { useEffect, useState, type FocusEvent, type FormEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { ApiFehler, api, datumDE, geld, heuteISO, pdfSpeichern } from "./api";
+import { fragen } from "./dialog";
 import { DatenListe, zeilenWahl, type Sortierung } from "./liste";
-import { AktionsMenue, LinkIntern, gehe } from "./nav";
+import { AktionsMenue, LinkIntern, darfVerlassen, gehe, useUngespeichert, useUrlWahl } from "./nav";
+import { RechnungStatus, cent, rechnungStatus } from "./rechnungStatus";
 import { DateiLink, PdfVorschau } from "./vorschau";
 
 type Kunde = { kunden_id: number; name1: string };
@@ -44,27 +46,23 @@ type Rechnung = {
   bezahlt: string;
   bezahlt_am: string | null;
   datev_gesendet?: string | null;
+  email?: string | null;
+  faellig_am?: string | null;
+  ueberfaellig?: boolean;
   positionen?: Position[];
 };
-
-function cent(wert: string | null | undefined): number {
-  return Math.round(Number(wert || 0) * 100);
-}
 
 function nummerText(rechnung: Rechnung): string {
   if (rechnung.archiv) return rechnung.rechnungs_nr ? `${rechnung.rechnungs_nr} (Archiv)` : "Archiv";
   return rechnung.rechnungs_nr || "Entwurf";
 }
 
-function statusText(rechnung: Rechnung): { label: string; ton: "entwurf" | "offen" | "ok" | "gedaempft" } {
-  if (rechnung.archiv) return { label: "Archiv", ton: "gedaempft" };
-  if (!rechnung.rechnungs_nr) return { label: "Entwurf", ton: "entwurf" };
-  if (cent(rechnung.bezahlt) >= cent(rechnung.brutto)) return { label: "Bezahlt", ton: "ok" };
-  return { label: "Offen", ton: "offen" };
-}
-
-type Summen = { offen: string; zu_berechnen: string };
-type Listenart = "aktuell" | "alle" | "archiv";
+type Summen = { offen: string; zu_berechnen: string; ueberfaellig: { anzahl: number; summe: string } };
+const REITER = [["aktuell", "Aktuell"], ["alle", "Alle"], ["archiv", "Archiv"]] as const;
+// Engere Auswahl innerhalb von „Aktuell“. Serie steht nur da, wenn die Übersicht dorthin führt.
+const AUSWAHL = [["aktuell", "Alle aktuellen"], ["offen", "Offen"], ["ueberfaellig", "Überfällig"], ["entwuerfe", "Entwürfe"], ["serie", "Serie fällig"]] as const;
+const LISTENARTEN = ["aktuell", "offen", "ueberfaellig", "entwuerfe", "serie", "alle", "archiv"] as const;
+type Listenart = (typeof LISTENARTEN)[number];
 type Seite = { zeilen: Rechnung[]; gesamt: number; sichtbar_summe: string; sichtbar_offen: string };
 type Marke = { id: number; brutto: string; bezahlt: string };
 const SEITE = 40;
@@ -73,8 +71,8 @@ export function RechnungenSeite({ rechnungId, onFehler }: { rechnungId: number |
   const [liste, setListe] = useState<Rechnung[]>([]);
   const [name, setName] = useState("");
   const [position, setPosition] = useState("");
-  const [listenart, setListenart] = useState<Listenart>("aktuell");
-  const [summen, setSummen] = useState<Summen>({ offen: "0", zu_berechnen: "0" });
+  const [listenart, setListenart] = useUrlWahl<Listenart>("ansicht", LISTENARTEN, "aktuell");
+  const [summen, setSummen] = useState<Summen>({ offen: "0", zu_berechnen: "0", ueberfaellig: { anzahl: 0, summe: "0" } });
   const [sichtbar, setSichtbar] = useState({ summe: "0", offen: "0" });
   const [gesamt, setGesamt] = useState(0);
   const [seite, setSeite] = useState(0);
@@ -128,12 +126,13 @@ export function RechnungenSeite({ rechnungId, onFehler }: { rechnungId: number |
   const markiertOffen = markierteZeilen.reduce((acc, rechnung) => acc + Number(rechnung.brutto || 0) - Number(rechnung.bezahlt || 0), 0);
 
   async function neu() {
+    if (!(await darfVerlassen())) return;
     try {
       const rechnung = await api<Rechnung>("/api/rechnungen", {
         method: "POST",
         body: JSON.stringify({ kunde_id: null }),
       });
-      gehe("/rechnungen/" + rechnung.rechnungs_id);
+      void gehe("/rechnungen/" + rechnung.rechnungs_id, true);
     } catch (exc) {
       onFehler(exc instanceof ApiFehler ? exc.message : "Rechnung konnte nicht angelegt werden.");
     }
@@ -174,25 +173,26 @@ export function RechnungenSeite({ rechnungId, onFehler }: { rechnungId: number |
     void laden(name, position, listenart, 0, sortierung);
   }
 
-  function waehlen(event: MouseEvent<HTMLTableRowElement>, index: number) {
+  async function waehlen(event: MouseEvent<HTMLElement>, index: number) {
     const ids = liste.map((rechnung) => rechnung.rechnungs_id);
+    if (ids[index] !== rechnungId && !(await darfVerlassen())) return;
     const ergebnis = zeilenWahl(event, index, ids, markiert.map((eintrag) => eintrag.id), anker);
     const bekannt = new Map(markiert.map((eintrag) => [eintrag.id, eintrag]));
     for (const rechnung of liste) bekannt.set(rechnung.rechnungs_id, { id: rechnung.rechnungs_id, brutto: rechnung.brutto, bezahlt: rechnung.bezahlt });
     setMarkiert(ergebnis.ids.map((id) => bekannt.get(id)).filter((eintrag): eintrag is Marke => Boolean(eintrag)));
     setAnker(ergebnis.anker);
-    gehe("/rechnungen/" + ids[index]);
+    void gehe("/rechnungen/" + ids[index], true);
   }
 
   async function loeschen(einzelId?: number) {
     const ids = einzelId ? [einzelId] : markiert.length ? markiert.map((eintrag) => eintrag.id) : rechnungId ? [rechnungId] : [];
     if (!ids.length) return;
     const frage = ids.length === 1 ? "Soll diese Rechnung gelöscht werden?" : `Sollen ${ids.length} Rechnungen gelöscht werden?`;
-    if (!window.confirm(frage)) return;
+    if (!(await fragen({ titel: frage, text: "Das lässt sich nicht rückgängig machen.", ja: "Löschen", gefahr: true }))) return;
     try {
       for (const id of ids) await api("/api/rechnungen/" + id, { method: "DELETE" });
       setMarkiert([]);
-      if (rechnungId && ids.includes(rechnungId)) gehe("/rechnungen");
+      if (rechnungId && ids.includes(rechnungId)) void gehe("/rechnungen", true);
       await laden(name, position, listenart, seite, sortierung);
     } catch (exc) {
       onFehler(exc instanceof ApiFehler ? exc.message : "Löschen fehlgeschlagen.");
@@ -207,7 +207,14 @@ export function RechnungenSeite({ rechnungId, onFehler }: { rechnungId: number |
       : { spalte, richtung: "ab" });
   }
 
-  const hatFilter = Boolean(name.trim() || position.trim() || sortierung || listenart !== "aktuell");
+  function zeigen(art: Listenart) {
+    setSeite(0);
+    setAnker(-1);
+    setListenart(art);
+  }
+
+  const inAktuell = listenart !== "alle" && listenart !== "archiv";
+  const hatFilter = Boolean(name.trim() || position.trim() || sortierung);
   const von = gesamt === 0 ? 0 : seite * SEITE + 1;
   const bis = Math.min(gesamt, (seite + 1) * SEITE);
   const aktivIndex = rechnungId ? liste.findIndex((r) => r.rechnungs_id === rechnungId) : -1;
@@ -216,10 +223,53 @@ export function RechnungenSeite({ rechnungId, onFehler }: { rechnungId: number |
 
   return (
     <div className={`split ${rechnungId ? "hat-detail" : "nur-liste"}`}>
-      <div className="spalte liste-spalte master-spalte">
+      <div className="spalte liste-spalte master-spalte dicht">
         <div className="liste-werkzeug">
+          <h1>Rechnungen</h1>
           <button type="button" onClick={() => void neu()}>+ Neue Rechnung</button>
-          <div className="actions" style={{ margin: 0 }}>
+        </div>
+        <div className="reiter kompakt-reiter" role="tablist" aria-label="Rechnungsansicht">
+          {REITER.map(([art, titel]) => {
+            const gewaehlt = art === listenart || (art === "aktuell" && inAktuell);
+            return (
+              <button
+                key={art}
+                type="button"
+                role="tab"
+                aria-selected={gewaehlt}
+                className={gewaehlt ? "reiter-knopf aktiv" : "reiter-knopf"}
+                onClick={() => zeigen(art)}
+              >
+                {titel}
+              </button>
+            );
+          })}
+        </div>
+        {inAktuell && (
+          <div className="chip-leiste" role="group" aria-label="Aktuelle Rechnungen eingrenzen">
+            {AUSWAHL.filter(([art]) => art !== "serie" || listenart === "serie").map(([art, titel]) => (
+              <button key={art} type="button" aria-pressed={listenart === art} className={listenart === art ? "" : "secondary"} onClick={() => zeigen(art)}>
+                {titel}{art === "ueberfaellig" && summen.ueberfaellig.anzahl > 0 ? ` (${summen.ueberfaellig.anzahl})` : ""}
+              </button>
+            ))}
+          </div>
+        )}
+        <form className="suche-paar" onSubmit={sucheForm}>
+          <input
+            aria-label="Kunde oder Rechnungsnummer suchen"
+            placeholder="Kunde oder Nr. …"
+            value={name}
+            onChange={(event) => { setSeite(0); setAnker(-1); setName(event.target.value); }}
+          />
+          <input
+            aria-label="Nach Positionen suchen"
+            placeholder="Positionstext …"
+            value={position}
+            onChange={(event) => { setSeite(0); setAnker(-1); setPosition(event.target.value); }}
+          />
+        </form>
+        {(hatFilter || markiert.length > 1) && (
+          <div className="actions filter-zeile">
             {hatFilter && (
               <button
                 type="button"
@@ -229,7 +279,6 @@ export function RechnungenSeite({ rechnungId, onFehler }: { rechnungId: number |
                   setAnker(-1);
                   setName("");
                   setPosition("");
-                  setListenart("aktuell");
                   setSortierung(null);
                 }}
               >
@@ -242,35 +291,7 @@ export function RechnungenSeite({ rechnungId, onFehler }: { rechnungId: number |
               </button>
             )}
           </div>
-        </div>
-        <div className="reiter kompakt-reiter" role="tablist" aria-label="Rechnungsansicht">
-          {(["aktuell", "alle", "archiv"] as const).map((art) => (
-            <button
-              key={art}
-              type="button"
-              role="tab"
-              aria-selected={listenart === art}
-              className={listenart === art ? "reiter-knopf aktiv" : "reiter-knopf"}
-              onClick={() => { setSeite(0); setAnker(-1); setListenart(art); }}
-            >
-              {art === "aktuell" ? "Aktuell" : art === "alle" ? "Alle" : "Archiv"}
-            </button>
-          ))}
-        </div>
-        <form className="suche-paar" onSubmit={sucheForm}>
-          <input
-            aria-label="Kunde oder Rechnungsnummer suchen"
-            placeholder="Kunde oder Nummer suchen …"
-            value={name}
-            onChange={(event) => { setSeite(0); setAnker(-1); setName(event.target.value); }}
-          />
-          <input
-            aria-label="Nach Positionen suchen"
-            placeholder="Positionstext suchen …"
-            value={position}
-            onChange={(event) => { setSeite(0); setAnker(-1); setPosition(event.target.value); }}
-          />
-        </form>
+        )}
         <div className="liste-scroll">
           <DatenListe
             zeilen={liste}
@@ -280,16 +301,22 @@ export function RechnungenSeite({ rechnungId, onFehler }: { rechnungId: number |
             gewaehlt={markiert.map((eintrag) => eintrag.id)}
             sortierung={sortierung}
             onSort={sortieren}
-            onZeile={waehlen}
+            onZeile={(event, index) => void waehlen(event, index)}
             onKontext={(event, index) => setMenu({ x: event.clientX, y: event.clientY, rechnung: liste[index] })}
-            klasse={(rechnung) => rechnung.archiv ? "archiv" : !rechnung.rechnungs_nr ? "entwurf" : cent(rechnung.bezahlt) === cent(rechnung.brutto) ? "" : "offen"}
+            klasse={(rechnung) => ({ gedaempft: "archiv", ok: "", entwurf: "entwurf", offen: "offen", ueberfaellig: "ueberfaellig" })[rechnungStatus(rechnung).ton]}
+            karte={(rechnung) => ({
+              titel: rechnung.name1 || "Kein Kunde",
+              wert: geld(rechnung.brutto),
+              text: [rechnung.rechnungs_nr, datumDE(rechnung.datum)].filter(Boolean).join(" · "),
+              marken: <RechnungStatus rechnung={rechnung} mitText />,
+            })}
             spalten={[
               { key: "nummer", titel: "Nummer", zelle: nummerText, nowrap: true },
               { key: "datum", titel: "Datum", zelle: (rechnung) => datumDE(rechnung.datum), nowrap: true },
               { key: "kunde", titel: "Kunde", zelle: (rechnung) => rechnung.name1 || "—" },
               { key: "brutto", titel: "Brutto", zelle: (rechnung) => geld(rechnung.brutto), ausrichtung: "rechts", nowrap: true },
-              { key: "bezahlt", titel: "Bezahlt", zelle: (rechnung) => geld(rechnung.bezahlt), ausrichtung: "rechts", nowrap: true },
-              { key: "stb", titel: "StB", zelle: (rechnung) => rechnung.datev_gesendet ? datumDE(rechnung.datev_gesendet) : (rechnung.rechnungs_nr ? "offen" : "—"), nowrap: true },
+              { key: "bezahlt", titel: "Zahlung", zelle: (rechnung) => rechnung.rechnungs_nr ? <div className="status-stapel"><RechnungStatus rechnung={rechnung} mitText /></div> : "—", nowrap: true },
+              { key: "stb", titel: "An StB", zelle: (rechnung) => rechnung.datev_gesendet ? datumDE(rechnung.datev_gesendet) : (rechnung.rechnungs_nr ? "nein" : "—"), nowrap: true, sortierbar: false },
             ]}
           />
         </div>
@@ -308,7 +335,7 @@ export function RechnungenSeite({ rechnungId, onFehler }: { rechnungId: number |
             </fieldset>
             <fieldset className="block kpi-kasten">
               <legend>Offen gesamt</legend>
-              <div><strong>{geld(summen.offen)}</strong></div>
+              <div><strong>{geld(summen.offen)}</strong> {summen.ueberfaellig.anzahl > 0 && <span className="hinweis">überfällig {geld(summen.ueberfaellig.summe)}</span>}</div>
             </fieldset>
             <fieldset className="block kpi-kasten">
               <legend>Entwürfe</legend>
@@ -394,6 +421,33 @@ function taste(event: KeyboardEvent<HTMLInputElement>, index: number, feld: stri
   document.querySelector<HTMLElement>(`[data-pos="${index}"][data-feld="${POS_FELDER[naechstes]}"]`)?.focus();
 }
 
+/** Was „Speichern“ überträgt. Der Vergleich mit dem geladenen Stand zeigt, ob etwas offen ist. */
+function speicherDaten(rechnung: Rechnung) {
+  return {
+    datum: rechnung.datum,
+    kunde_id: rechnung.kunde_id,
+    name1: rechnung.name1,
+    name2: rechnung.name2,
+    name3: rechnung.name3,
+    strasse: rechnung.strasse,
+    plz: rechnung.plz,
+    ort: rechnung.ort,
+    leistungszeitraum: rechnung.leistungszeitraum,
+    umsatzsteuer_id: rechnung.umsatzsteuer_id,
+    keine_mehrwertsteuer: rechnung.keine_mehrwertsteuer,
+    archiv: rechnung.archiv,
+    notizen_intern: rechnung.notizen_intern,
+    positionen: (rechnung.positionen || []).filter((position) => !istLeer(position)).map((position, index) => ({
+      ...position,
+      menge: position.menge || "0",
+      preis: position.preis || "0",
+      naechster_preis: position.naechster_preis || null,
+      naechste_menge: position.naechste_menge || null,
+      pos_nr: index,
+    })),
+  };
+}
+
 function RechnungEditor({
   id,
   vorigeId,
@@ -418,21 +472,42 @@ function RechnungEditor({
   const [monate, setMonate] = useState("");
   const [stand, setStand] = useState(0);
   const [meldung, setMeldung] = useState("");
+  // Zuletzt geladener Stand: Kopf und Positionen, daneben die Felder für Zahlung und Serie.
+  const [basis, setBasis] = useState("");
+  const [nebenBasis, setNebenBasis] = useState("");
 
-  async function laden() {
+  const geaendert = Boolean(rechnung && basis && JSON.stringify(speicherDaten(rechnung)) !== basis);
+  const nebenGeaendert = Boolean(nebenBasis && JSON.stringify([betrag, bezahltAm, termin, monate]) !== nebenBasis);
+  useUngespeichert(geaendert || nebenGeaendert);
+
+  function uebernehmen(daten: Rechnung) {
+    const neu = { ...daten, positionen: mitLeer(daten.positionen || []) };
+    setRechnung(neu);
+    setBasis(JSON.stringify(speicherDaten(neu)));
+  }
+
+  /** Lädt neu. Angefangene Felder für Zahlung und Serie bleiben stehen, außer den gerade gespeicherten. */
+  async function laden(erledigt: "alles" | "zahlung" | "serie" | null) {
     const daten = await api<Rechnung>("/api/rechnungen/" + id);
-    setRechnung({ ...daten, positionen: mitLeer(daten.positionen || []) });
-    setBetrag(daten.brutto);
-    setBezahltAm(daten.bezahlt_am || heuteISO());
-    setTermin(daten.wiedervorlage_termin || "");
-    setMonate(daten.wiederholung_monate ? String(daten.wiederholung_monate) : "");
+    const neben = [daten.brutto, daten.bezahlt_am || heuteISO(), daten.wiedervorlage_termin || "", daten.wiederholung_monate ? String(daten.wiederholung_monate) : ""];
+    const alt: string[] = nebenBasis ? JSON.parse(nebenBasis) : neben;
+    const gezeigt = [betrag, bezahltAm, termin, monate].map((wert, i) => {
+      const gespeichert = erledigt === "alles" || (erledigt === "zahlung" && i < 2) || (erledigt === "serie" && i >= 2);
+      return gespeichert || wert === alt[i] ? neben[i] : wert;
+    });
+    uebernehmen(daten);
+    setBetrag(gezeigt[0]);
+    setBezahltAm(gezeigt[1]);
+    setTermin(gezeigt[2]);
+    setMonate(gezeigt[3]);
+    setNebenBasis(JSON.stringify(neben));
     setAnsicht(daten.rechnungs_nr && !daten.archiv ? "vorschau" : "felder");
     setStand((wert) => wert + 1);
   }
 
   useEffect(() => {
     setMeldung("");
-    laden().catch((exc) => onFehler(exc instanceof ApiFehler ? exc.message : "Rechnung fehlt."));
+    laden("alles").catch((exc) => onFehler(exc instanceof ApiFehler ? exc.message : "Rechnung fehlt."));
     api<Kunde[]>("/api/kunden").then(setKunden).catch(() => undefined);
   }, [id]);
 
@@ -446,50 +521,39 @@ function RechnungEditor({
     positionen[index] = { ...positionen[index], [feld]: wert };
     setRechnung({ ...rechnung!, positionen: mitLeer(positionen) });
   }
-  function payload() {
-    return {
-      datum: rechnung!.datum,
-      kunde_id: rechnung!.kunde_id,
-      name1: rechnung!.name1,
-      name2: rechnung!.name2,
-      name3: rechnung!.name3,
-      strasse: rechnung!.strasse,
-      plz: rechnung!.plz,
-      ort: rechnung!.ort,
-      leistungszeitraum: rechnung!.leistungszeitraum,
-      umsatzsteuer_id: rechnung!.umsatzsteuer_id,
-      keine_mehrwertsteuer: rechnung!.keine_mehrwertsteuer,
-      archiv: rechnung!.archiv,
-      notizen_intern: rechnung!.notizen_intern,
-      positionen: (rechnung!.positionen || []).filter((position) => !istLeer(position)).map((position, index) => ({
-        ...position,
-        menge: position.menge || "0",
-        preis: position.preis || "0",
-        naechster_preis: position.naechster_preis || null,
-        naechste_menge: position.naechste_menge || null,
-        pos_nr: index,
-      })),
-    };
-  }
   async function speichern(still = false): Promise<Rechnung> {
-    const gespeichert = await api<Rechnung>("/api/rechnungen/" + id, { method: "PUT", body: JSON.stringify(payload()) });
-    setRechnung({ ...gespeichert, positionen: mitLeer(gespeichert.positionen || []) });
-    setBetrag(gespeichert.brutto);
+    const gespeichert = await api<Rechnung>("/api/rechnungen/" + id, { method: "PUT", body: JSON.stringify(speicherDaten(rechnung!)) });
+    uebernehmen(gespeichert);
+    if (!nebenGeaendert) {
+      setBetrag(gespeichert.brutto);
+      setNebenBasis(JSON.stringify([gespeichert.brutto, bezahltAm, termin, monate]));
+    }
     setStand((wert) => wert + 1);
     onGeaendert();
     onFehler("");
     if (!still) setMeldung("Rechnung gespeichert.");
     return gespeichert;
   }
+  /** Aktionen laden die Rechnung neu. Offene Eingaben vorher sichern, sonst gingen sie dabei verloren. */
+  async function sichern() {
+    if (geaendert) await speichern(true);
+  }
   async function kundeWechseln(value: string) {
     const gewaehlt = value ? Number(value) : null;
-    const ueberschreiben = !rechnung!.name1.trim() || window.confirm("Vorhandene Kundendaten überschreiben?");
+    const ueberschreiben = !rechnung!.name1.trim() || await fragen({
+      titel: "Anschrift ersetzen?",
+      text: "In der Rechnung steht schon eine Anschrift. Sie kann bleiben oder durch die des Kunden ersetzt werden.",
+      ja: "Ersetzen",
+      nein: "Behalten",
+    });
+    if (ueberschreiben === null) return;
     try {
+      await sichern();
       const gespeichert = await api<Rechnung>("/api/rechnungen/" + id + "/kunde", {
         method: "POST",
         body: JSON.stringify({ kunde_id: gewaehlt, ueberschreiben }),
       });
-      setRechnung({ ...gespeichert, positionen: mitLeer(gespeichert.positionen || []) });
+      uebernehmen(gespeichert);
     } catch (exc) {
       onFehler(exc instanceof ApiFehler ? exc.message : "Kunde konnte nicht gesetzt werden.");
     }
@@ -500,11 +564,24 @@ function RechnungEditor({
       let datumAufHeute = false;
       if (!rechnung!.rechnungs_nr) {
         const monat = new Intl.DateTimeFormat("de-DE", { month: "long" }).format(new Date()).toLowerCase();
-        if (!rechnung!.leistungszeitraum.toLowerCase().includes(monat) && !window.confirm("Leistungszeitraum geprüft?")) return;
-        if (rechnung!.datum !== heuteISO()) datumAufHeute = window.confirm("Rechnungsdatum aktualisieren?");
+        if (!rechnung!.leistungszeitraum.toLowerCase().includes(monat) && !(await fragen({
+          titel: "Leistungszeitraum geprüft?",
+          text: rechnung!.leistungszeitraum.trim() ? `Eingetragen ist „${rechnung!.leistungszeitraum.trim()}“.` : "Es ist keiner eingetragen.",
+          ja: "Passt so",
+        }))) return;
+        if (rechnung!.datum !== heuteISO()) {
+          const antwort = await fragen({
+            titel: "Rechnungsdatum auf heute setzen?",
+            text: `Eingetragen ist der ${datumDE(rechnung!.datum)}.`,
+            ja: "Auf heute setzen",
+            nein: "Datum behalten",
+          });
+          if (antwort === null) return;
+          datumAufHeute = antwort;
+        }
       }
       await pdfSpeichern("/api/rechnungen/" + id + "/drucken", { datum_auf_heute: datumAufHeute }, "Rechnung.pdf");
-      await laden();
+      await laden(null);
       onGeaendert();
       setMeldung("PDF erstellt.");
     } catch (exc) {
@@ -513,9 +590,10 @@ function RechnungEditor({
   }
   async function aktion(pfad: string, body?: unknown, erfolgText = "") {
     try {
+      await sichern();
       if (body === undefined) await api(pfad, { method: "POST" });
       else await api(pfad, { method: "POST", body: JSON.stringify(body) });
-      await laden();
+      await laden(pfad.endsWith("/zahlung") ? "zahlung" : pfad.endsWith("/wiedervorlage") ? "serie" : null);
       onGeaendert();
       onFehler("");
       if (erfolgText) setMeldung(erfolgText);
@@ -524,9 +602,27 @@ function RechnungEditor({
     }
   }
 
-  const status = statusText(rechnung);
+  async function perMailSenden() {
+    const an = (rechnung!.email || "").trim();
+    if (an && !(await fragen({ titel: "Rechnung per E-Mail senden?", text: `Rechnung ${rechnung!.rechnungs_nr} geht an ${an}.`, ja: "Senden" }))) return;
+    await aktion("/api/rechnungen/" + id + "/senden", { art: "rechnung" }, "Rechnung per E-Mail gesendet.");
+  }
+  async function abgeleitet(pfad: "kopie" | "storno", fehlerText: string) {
+    try {
+      await sichern();
+      if (!(await darfVerlassen())) return;
+      const neu = await api<Rechnung>("/api/rechnungen/" + id + "/" + pfad, { method: "POST" });
+      onGeaendert();
+      void gehe("/rechnungen/" + neu.rechnungs_id, true);
+    } catch (exc) {
+      onFehler(exc instanceof ApiFehler ? exc.message : fehlerText);
+    }
+  }
+
   const hatNummer = Boolean(rechnung.rechnungs_nr);
   const istOffen = hatNummer && !rechnung.archiv && cent(rechnung.bezahlt) < cent(rechnung.brutto);
+  // Hauptknopf ist, was als Nächstes ansteht: beim Bearbeiten Speichern, in der Vorschau der Versand.
+  const bearbeitet = ansicht === "felder" || geaendert;
 
   return (
     <div className="detail-inhalt">
@@ -542,8 +638,8 @@ function RechnungEditor({
         <div>
           <div className="detail-titel-zeile">
             <h2>{rechnung.rechnungs_nr ? `Rechnung ${rechnung.rechnungs_nr}` : "Rechnungsentwurf"}</h2>
-            <span className={`status-badge ${status.ton}`}>{status.label}</span>
-            {rechnung.datev_gesendet && <span className="status-badge gedaempft">StB {datumDE(rechnung.datev_gesendet)}</span>}
+            <RechnungStatus rechnung={rechnung} mitText />
+            {rechnung.datev_gesendet && <span className="status-badge gedaempft">an StB {datumDE(rechnung.datev_gesendet)}</span>}
           </div>
           <p className="hinweis detail-untertitel">
             {rechnung.name1 || "Kein Kunde gewählt"} · Netto {geld(rechnung.netto)} · <strong>Brutto {geld(rechnung.brutto)}</strong>
@@ -562,26 +658,24 @@ function RechnungEditor({
 
       <div className="werkzeug-leiste">
         <div className="haupt-aktionen">
-          <button type="button" onClick={() => speichern().catch((exc) => onFehler(exc instanceof ApiFehler ? exc.message : "Speichern fehlgeschlagen."))}>
-            Speichern
-          </button>
-          <button type="button" className={hatNummer ? "secondary" : ""} onClick={() => void drucken()}>
-            {hatNummer ? "PDF laden" : "Nummer & PDF"}
-          </button>
+          {bearbeitet && (
+            <button type="button" onClick={() => speichern().catch((exc) => onFehler(exc instanceof ApiFehler ? exc.message : "Speichern fehlgeschlagen."))}>
+              Speichern
+            </button>
+          )}
           {hatNummer && (
-            <button
-              type="button"
-              className="secondary nur-desktop-inline"
-              onClick={() => void aktion("/api/rechnungen/" + id + "/senden", { art: "rechnung" }, "Rechnung per E-Mail gesendet.")}
-            >
+            <button type="button" className={bearbeitet ? "secondary nur-desktop-inline" : undefined} onClick={() => void perMailSenden()}>
               Per E-Mail senden
             </button>
           )}
+          <button type="button" className={hatNummer || bearbeitet ? "secondary" : undefined} onClick={() => void drucken()}>
+            {hatNummer ? "PDF laden" : "Nummer & PDF"}
+          </button>
         </div>
         <AktionsMenue titel="Weitere Aktionen" resetKey={id}>
-          {hatNummer && (
-            <button type="button" onClick={() => void aktion("/api/rechnungen/" + id + "/senden", { art: "rechnung" }, "Rechnung per E-Mail gesendet.")}>
-              Per E-Mail an Kunden senden
+          {hatNummer && bearbeitet && (
+            <button type="button" className="nur-mobil-inline" onClick={() => void perMailSenden()}>
+              Per E-Mail senden
             </button>
           )}
           {istOffen && (
@@ -594,28 +688,15 @@ function RechnungEditor({
               An DATEV senden
             </button>
           )}
-          <button type="button" onClick={async () => {
-            try {
-              const neu = await api<Rechnung>("/api/rechnungen/" + id + "/kopie", { method: "POST" });
-              gehe("/rechnungen/" + neu.rechnungs_id);
-            } catch (exc) {
-              onFehler(exc instanceof ApiFehler ? exc.message : "Kopie fehlgeschlagen.");
-            }
-          }}>Als neuen Entwurf kopieren</button>
+          <button type="button" onClick={() => void abgeleitet("kopie", "Kopie fehlgeschlagen.")}>Als neuen Entwurf kopieren</button>
           {hatNummer && (
-            <button type="button" onClick={() => pdfSpeichern("/api/rechnungen/" + id + "/mahnung", {}, "Mahnung.pdf").catch((exc) => onFehler(exc instanceof Error ? exc.message : "Mahnung fehlgeschlagen."))}>
+            <button type="button" onClick={() => sichern().then(() => pdfSpeichern("/api/rechnungen/" + id + "/mahnung", {}, "Mahnung.pdf")).catch((exc) => onFehler(exc instanceof Error ? exc.message : "Mahnung fehlgeschlagen."))}>
               Mahnung als PDF laden
             </button>
           )}
           {hatNummer && (
             <button type="button" onClick={async () => {
-              if (!window.confirm("Soll die Rechnung storniert werden?")) return;
-              try {
-                const neu = await api<Rechnung>("/api/rechnungen/" + id + "/storno", { method: "POST" });
-                gehe("/rechnungen/" + neu.rechnungs_id);
-              } catch (exc) {
-                onFehler(exc instanceof ApiFehler ? exc.message : "Storno fehlgeschlagen.");
-              }
+              if (await fragen({ titel: "Rechnung stornieren?", text: "Es entsteht ein Storno-Entwurf, und diese Rechnung gilt als ausgeglichen.", ja: "Stornieren" })) await abgeleitet("storno", "Storno fehlgeschlagen.");
             }}>Stornorechnung erstellen</button>
           )}
           <hr />

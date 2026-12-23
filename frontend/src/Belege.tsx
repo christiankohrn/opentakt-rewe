@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { ApiFehler, api, betragEingabe, datumDE, geld, hatExterneDateien } from "./api";
 import { AblegenModal, DateiImportKnopf, KiAustauschDetails, type KiAustausch } from "./Ablegen";
-import { KontoFilter, useKategorien } from "./konten";
+import { fragen } from "./dialog";
+import { KontoFilter, kontoName as nameDesKontos, useKategorien } from "./konten";
 import { DatenListe, zeilenWahl, type Sortierung } from "./liste";
-import { LinkIntern, gehe } from "./nav";
+import { AktionsMenue, LinkIntern, darfVerlassen, gehe, useUngespeichert, useUrlSchalter } from "./nav";
 import { Teilung } from "./teilen";
 import { DateiLink, PdfVorschau } from "./vorschau";
 
@@ -65,7 +66,7 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
   const kategorien = useKategorien();
   const [liste, setListe] = useState<Beleg[]>([]);
   const [suche, setSuche] = useState("");
-  const [nichtZugeordnet, setNichtZugeordnet] = useState(false);
+  const [nichtZugeordnet, setNichtZugeordnet] = useUrlSchalter("ohne_umsatz");
   const [konto, setKonto] = useState("");
   const [sortierung, setSortierung] = useState<Sortierung | null>(null);
   const [gewaehlt, setGewaehlt] = useState<number[]>([]);
@@ -116,13 +117,29 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
     setKiAustausch(null);
   }, [belegId]);
 
-  useEffect(() => {
+  function felderZuruecksetzen() {
     setPartner(aktiv?.partner || "");
     setBetrag(betragEingabe(aktiv?.betrag));
     setDatum(aktiv?.datum || "");
     setNummer(aktiv?.rechnungsnummer || "");
     setBelegKonto(aktiv?.quelle || "");
-  }, [aktiv?.beleg_id, aktiv?.partner, aktiv?.betrag, aktiv?.datum, aktiv?.rechnungsnummer, aktiv?.quelle]);
+  }
+
+  useEffect(felderZuruecksetzen, [aktiv?.beleg_id, aktiv?.partner, aktiv?.betrag, aktiv?.datum, aktiv?.rechnungsnummer, aktiv?.quelle]);
+
+  useUngespeichert(Boolean(aktiv && bearbeitung) && (
+    partner !== (aktiv?.partner || "")
+    || betragEingabe(betrag) !== betragEingabe(aktiv?.betrag)
+    || datum !== (aktiv?.datum || "")
+    || nummer !== (aktiv?.rechnungsnummer || "")
+    || belegKonto !== (aktiv?.quelle || "")
+  ));
+
+  async function bearbeitungSchliessen() {
+    if (!(await darfVerlassen())) return;
+    felderZuruecksetzen();
+    setBearbeitung(false);
+  }
 
   useEffect(() => {
     if (!menu) return;
@@ -193,6 +210,9 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
         if (sortierung.spalte === "datum") return beleg.datum || "";
         if (sortierung.spalte === "partner") return beleg.partner;
         if (sortierung.spalte === "betrag") return Number(beleg.betrag || 0);
+        if (sortierung.spalte === "konto") return kontoName(beleg.quelle);
+        if (sortierung.spalte === "zuordnung") return beleg.bewegung_id ? 1 : 0;
+        if (sortierung.spalte === "stb") return beleg.datev_gesendet || "";
         return beleg.dateiname;
       };
       const a = wert(links);
@@ -207,14 +227,14 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
   async function loeschen(einzelId?: number) {
     const ids = einzelId ? [einzelId] : gewaehlt.length ? gewaehlt : belegId ? [belegId] : [];
     if (!ids.length) return;
-    const frage = ids.length === 1 ? "Soll dieser Beleg gelöscht werden?" : `Sollen ${ids.length} Belege gelöscht werden?`;
-    if (!window.confirm(frage)) return;
+    const frage = ids.length === 1 ? "Beleg löschen?" : `${ids.length} Belege löschen?`;
+    if (!(await fragen({ titel: frage, text: "Das lässt sich nicht rückgängig machen.", ja: "Löschen", gefahr: true }))) return;
     try {
       for (const id of ids) await api("/api/belege/" + id, { method: "DELETE" });
       setGewaehlt([]);
       if (belegId && ids.includes(belegId)) {
         setBearbeitung(false);
-        gehe("/belege");
+        void gehe("/belege", true);
       }
       await laden(konto);
       onFehler("");
@@ -278,7 +298,7 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
       if (weiter) {
         const index = sichtbar.findIndex((beleg) => beleg.beleg_id === aktiv.beleg_id);
         const naechster = sichtbar[index + 1];
-        if (naechster) gehe("/belege/" + naechster.beleg_id);
+        if (naechster) void gehe("/belege/" + naechster.beleg_id, true);
         else setMeldung("Beleg gespeichert (Ende der Liste).");
       } else {
         setMeldung("Beleg gespeichert.");
@@ -303,7 +323,7 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
   }
 
   function kontoName(schluessel: string): string {
-    return kategorien.find((k) => k.schluessel === schluessel)?.name || schluessel;
+    return nameDesKontos(kategorien, schluessel);
   }
 
   const aktivIndex = aktiv ? sichtbar.findIndex((b) => b.beleg_id === aktiv.beleg_id) : -1;
@@ -315,15 +335,21 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
     return ids.filter((id) => liste.some((beleg) => beleg.beleg_id === id && beleg.bewegung_id));
   }
 
+  const ohneUmsatz = liste.filter((beleg) => !beleg.bewegung_id).length;
+
   const listePane = (
     <div className="spalte liste-spalte dicht">
       <div className="liste-werkzeug">
+        <h1>Belege</h1>
         <DateiImportKnopf onFehler={onFehler} className="button" title="Beleg oder Abrechnung importieren" />
+      </div>
+      <KontoFilter wert={konto} onChange={setKonto} />
+      <div className="liste-werkzeug">
+        <label className="check">
+          <input type="checkbox" checked={nichtZugeordnet} onChange={(event) => setNichtZugeordnet(event.target.checked)} />
+          ohne Umsatz ({ohneUmsatz})
+        </label>
         <div className="actions" style={{ margin: 0 }}>
-          <label className="check">
-            <input type="checkbox" checked={nichtZugeordnet} onChange={(event) => setNichtZugeordnet(event.target.checked)} />
-            nicht zugeordnet
-          </label>
           {(suche.trim() || sortierung || konto || nichtZugeordnet) && (
             <button type="button" className="secondary kompakt-knopf" onClick={() => { setSuche(""); setKonto(""); setSortierung(null); setNichtZugeordnet(false); setAnker(-1); }}>
               Filter leeren
@@ -336,7 +362,6 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
           )}
         </div>
       </div>
-      <KontoFilter wert={konto} onChange={setKonto} />
       <input
         aria-label="Belege suchen"
         placeholder="Partner, Betrag, Rechnungsnr. oder Dateiname …"
@@ -353,13 +378,25 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
           gewaehlt={gewaehlt}
           sortierung={sortierung}
           onSort={(spalte) => setSortierung((bisher) => bisher?.spalte === spalte ? { spalte, richtung: bisher.richtung === "ab" ? "auf" : "ab" } : { spalte, richtung: "ab" })}
-          onZeile={(event, index) => {
+          karte={(beleg) => ({
+            titel: beleg.partner || beleg.dateiname,
+            wert: beleg.betrag ? geld(beleg.betrag) : "—",
+            text: `${beleg.datum ? datumDE(beleg.datum) : "Ohne Belegdatum"} · ${kontoName(beleg.quelle)}`,
+            marken: (
+              <>
+                <span className={`status-badge ${beleg.bewegung_id ? "ok" : "offen"}`}>{beleg.bewegung_id ? "zugeordnet" : "kein Umsatz"}</span>
+                {beleg.datev_gesendet && <span className="status-badge gedaempft">an StB {datumDE(beleg.datev_gesendet)}</span>}
+              </>
+            ),
+          })}
+          onZeile={async (event, index) => {
             const ids = sichtbar.map((beleg) => beleg.beleg_id);
+            if (ids[index] !== belegId && !(await darfVerlassen())) return;
             const ergebnis = zeilenWahl(event, index, ids, gewaehlt, anker);
             setGewaehlt(ergebnis.ids);
             setAnker(ergebnis.anker);
             if (window.innerWidth > 1024) setBearbeitung(false);
-            gehe("/belege/" + ids[index]);
+            void gehe("/belege/" + ids[index], true);
           }}
           onDoppel={(index) => {
             setBearbeitung(true);
@@ -376,11 +413,12 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
           }}
           spalten={[
             { key: "eingang", titel: "Eingang", zelle: (beleg) => datumDE(beleg.eingang) || "—", nowrap: true },
-            { key: "partner", titel: "Geschäftspartner", zelle: (beleg) => beleg.partner || beleg.dateiname },
+            { key: "partner", titel: "Geschäftspartner", zelle: (beleg) => <span className="bricht">{beleg.partner || beleg.dateiname}</span> },
             { key: "betrag", titel: "Betrag", zelle: (beleg) => beleg.betrag ? geld(beleg.betrag) : "—", ausrichtung: "rechts", nowrap: true },
             { key: "datum", titel: "Belegdatum", zelle: (beleg) => datumDE(beleg.datum) || "—", nowrap: true },
             { key: "konto", titel: "Konto", zelle: (beleg) => kontoName(beleg.quelle), nowrap: true },
-            { key: "status", titel: "Status", zelle: (beleg) => beleg.datev_gesendet ? `StB ${datumDE(beleg.datev_gesendet)}` : beleg.bewegung_id ? "zugeordnet" : "offen", nowrap: true },
+            { key: "zuordnung", titel: "Umsatz", zelle: (beleg) => beleg.bewegung_id ? "zugeordnet" : "kein Umsatz", nowrap: true },
+            { key: "stb", titel: "An StB", zelle: (beleg) => beleg.datev_gesendet ? datumDE(beleg.datev_gesendet) : "nein", nowrap: true },
             { key: "dateiname", titel: "Datei", zelle: (beleg) => beleg.dateiname },
           ]}
         />
@@ -433,19 +471,19 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
           <h2 className="dateiname-zeile">{aktiv.partner || aktiv.dateiname}</h2>
           <p className="hinweis detail-untertitel">
             {aktiv.betrag ? <strong>{geld(aktiv.betrag)}</strong> : "Kein Betrag"} · {datumDE(aktiv.datum) || "Kein Datum"} · {kontoName(aktiv.quelle)}
-            {aktiv.datev_gesendet ? ` · StB ${datumDE(aktiv.datev_gesendet)}` : ""}
+            {aktiv.datev_gesendet ? ` · an StB ${datumDE(aktiv.datev_gesendet)}` : ""}
           </p>
         </div>
         <div className="haupt-aktionen">
-          <button type="button" className={bearbeitung ? "secondary" : ""} onClick={() => setBearbeitung(!bearbeitung)}>
+          <button type="button" className={bearbeitung ? "secondary" : ""} onClick={() => bearbeitung ? void bearbeitungSchliessen() : setBearbeitung(true)}>
             {bearbeitung ? "Nur Vorschau" : "Bearbeiten"}
           </button>
           <button type="button" className="secondary" onClick={() => void belegeAnDatevSenden([aktiv.beleg_id], aktiv.quelle)}>
             An DATEV
           </button>
-          <button type="button" className="danger" onClick={() => void loeschen(aktiv.beleg_id)}>
-            Löschen
-          </button>
+          <AktionsMenue titel="Mehr" resetKey={aktiv.beleg_id}>
+            <button type="button" className="menue-gefahr" onClick={() => void loeschen(aktiv.beleg_id)}>Beleg löschen</button>
+          </AktionsMenue>
         </div>
       </div>
       {meldung && <p className="erfolg-hinweis" role="status">{meldung}</p>}
@@ -455,7 +493,7 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
   const felder = aktiv && (
     <div className="spalte beleg-felder">
       <div className="nur-desktop-flex liste-werkzeug" style={{ marginBottom: "0.5rem" }}>
-        <button type="button" className="secondary kompakt-knopf" onClick={() => setBearbeitung(false)}>← Zur Liste</button>
+        <button type="button" className="secondary kompakt-knopf" onClick={() => void bearbeitungSchliessen()}>← Zur Liste</button>
         <div className="actions" style={{ margin: 0 }}>
           {vorigeId && <button type="button" className="secondary kompakt-knopf" onClick={() => gehe("/belege/" + vorigeId)}>‹ Vorige</button>}
           {naechsteId && <button type="button" className="secondary kompakt-knopf" onClick={() => gehe("/belege/" + naechsteId)}>Nächste ›</button>}
@@ -478,7 +516,7 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
         <label>Kategorie / Konto
           <select value={belegKonto} onChange={(event) => setBelegKonto(event.target.value)}>
             {!kategorien.some((k) => k.schluessel === belegKonto) && belegKonto && (
-              <option value={belegKonto}>{belegKonto}</option>
+              <option value={belegKonto}>{kontoName(belegKonto)}</option>
             )}
             {kategorien.map((kat) => (
               <option key={kat.schluessel} value={kat.schluessel}>{kat.name}</option>
@@ -530,7 +568,7 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
             if (rest <= 0) {
               setAblageGesamt(0);
               if (art === "beleg") gehe("/belege/" + beleg_id);
-              else gehe("/kontozeilen");
+              else gehe("/umsaetze");
             }
           }}
           onUeberspringen={() => {
@@ -559,7 +597,7 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
         </div>
       ) : (
         <Teilung
-          start={56}
+          start={60}
           links={<div className="master-spalte">{listePane}</div>}
           rechts={
             <div className="detail-spalte spalte">

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { ApiFehler, api, datumDE, geld } from "./api";
+import { fragen } from "./dialog";
 import { DatenListe, zeilenWahl, type Sortierung } from "./liste";
-import { LinkIntern, gehe } from "./nav";
+import { AktionsMenue, LinkIntern, darfVerlassen, gehe, useUngespeichert } from "./nav";
+import { RechnungStatus, zahlungText } from "./rechnungStatus";
 import { PdfVorschau } from "./vorschau";
 
 type Kunde = {
@@ -28,6 +30,9 @@ type RechnungKurz = {
   name1: string;
   rechnungs_nr: string | null;
   archiv: boolean;
+  storno_zu_rechnung_id: number | null;
+  faellig_am?: string | null;
+  ueberfaellig?: boolean;
   netto: string;
   brutto: string;
   bezahlt: string;
@@ -54,6 +59,11 @@ const leer = (): Kunde => ({
   keine_mehrwertsteuer: false,
 });
 
+/** Vergleichbarer Stand der Felder. Leer und nicht gesetzt sind dasselbe. */
+function kundenStand(kunde: Kunde | null): string {
+  return kunde ? JSON.stringify(Object.entries(kunde).map(([feld, wert]) => [feld, wert ?? ""])) : "";
+}
+
 export function KundenSeite({ kundeId, neu, onFehler }: { kundeId: number | null; neu: boolean; onFehler: (text: string) => void }) {
   const [liste, setListe] = useState<Kunde[]>([]);
   const [suche, setSuche] = useState("");
@@ -61,11 +71,19 @@ export function KundenSeite({ kundeId, neu, onFehler }: { kundeId: number | null
   const [gewaehlt, setGewaehlt] = useState<number[]>([]);
   const [anker, setAnker] = useState(-1);
   const [aktiv, setAktiv] = useState<Kunde | null>(null);
+  const [basis, setBasis] = useState("");
   const [rechnungen, setRechnungen] = useState<RechnungKurz[]>([]);
   const [vorschauId, setVorschauId] = useState<number | null>(null);
   const [meldung, setMeldung] = useState("");
   const [tipp, setTipp] = useState<{ x: number; y: number; text: string } | null>(null);
   const tippCache = useRef(new Map<number, string>());
+
+  useUngespeichert(kundenStand(aktiv) !== basis);
+
+  function uebernehmen(kunde: Kunde | null) {
+    setAktiv(kunde);
+    setBasis(kundenStand(kunde));
+  }
 
   async function laden(q: string) {
     try {
@@ -88,12 +106,12 @@ export function KundenSeite({ kundeId, neu, onFehler }: { kundeId: number | null
 
   useEffect(() => {
     if (neu) {
-      setAktiv(leer());
+      uebernehmen(leer());
       setRechnungen([]);
       return;
     }
     if (!kundeId) {
-      setAktiv(null);
+      uebernehmen(null);
       setRechnungen([]);
       return;
     }
@@ -102,7 +120,7 @@ export function KundenSeite({ kundeId, neu, onFehler }: { kundeId: number | null
       .then((alle) => {
         if (abbruch) return;
         const gefunden = alle.find((kunde) => kunde.kunden_id === kundeId);
-        if (gefunden) setAktiv(gefunden);
+        if (gefunden) uebernehmen(gefunden);
       })
       .catch((exc) => onFehler(exc instanceof ApiFehler ? exc.message : "Kunde fehlt."));
     api<{ zeilen: RechnungKurz[] }>("/api/rechnungen?ansicht=alle&kunde_id=" + kundeId + "&limit=200")
@@ -123,9 +141,9 @@ export function KundenSeite({ kundeId, neu, onFehler }: { kundeId: number | null
       const gespeichert = aktiv.kunden_id
         ? await api<Kunde>("/api/kunden/" + aktiv.kunden_id, { method: "PUT", body: JSON.stringify(body) })
         : await api<Kunde>("/api/kunden", { method: "POST", body: JSON.stringify(body) });
-      setAktiv(gespeichert);
+      uebernehmen(gespeichert);
       await laden(suche);
-      gehe("/kunden/" + gespeichert.kunden_id);
+      await gehe("/kunden/" + gespeichert.kunden_id, true);
       setMeldung("Kunde gespeichert.");
       onFehler("");
     } catch (exc) {
@@ -134,13 +152,13 @@ export function KundenSeite({ kundeId, neu, onFehler }: { kundeId: number | null
   }
 
   async function rechnungAnlegen() {
-    if (!aktiv?.kunden_id) return;
+    if (!aktiv?.kunden_id || !(await darfVerlassen())) return;
     try {
       const angelegt = await api<{ rechnungs_id: number }>("/api/rechnungen", {
         method: "POST",
         body: JSON.stringify({ kunde_id: aktiv.kunden_id }),
       });
-      gehe("/rechnungen/" + angelegt.rechnungs_id);
+      void gehe("/rechnungen/" + angelegt.rechnungs_id, true);
     } catch (exc) {
       onFehler(exc instanceof ApiFehler ? exc.message : "Rechnung konnte nicht angelegt werden.");
     }
@@ -148,11 +166,11 @@ export function KundenSeite({ kundeId, neu, onFehler }: { kundeId: number | null
 
   async function loeschen() {
     if (!aktiv?.kunden_id) return;
-    if (!window.confirm("Soll dieser Kunde gelöscht werden?")) return;
+    if (!(await fragen({ titel: `Kunde „${aktiv.name1 || aktiv.kunden_id}“ löschen?`, text: "Das lässt sich nicht rückgängig machen.", ja: "Löschen", gefahr: true }))) return;
     try {
       await api("/api/kunden/" + aktiv.kunden_id, { method: "DELETE" });
       await laden(suche);
-      gehe("/kunden");
+      void gehe("/kunden", true);
     } catch (exc) {
       onFehler(exc instanceof ApiFehler ? exc.message : "Löschen fehlgeschlagen.");
     }
@@ -196,12 +214,8 @@ export function KundenSeite({ kundeId, neu, onFehler }: { kundeId: number | null
         ) : (
           <>
             <div className="liste-werkzeug">
+              <h1>Kunden</h1>
               <LinkIntern href="/kunden/neu" className="button">+ Neuer Kunde</LinkIntern>
-              {(suche.trim() || sortierung) && (
-                <button type="button" className="secondary kompakt-knopf" onClick={() => { setSuche(""); setSortierung(null); setAnker(-1); }}>
-                  Filter leeren
-                </button>
-              )}
             </div>
             <form onSubmit={sucheForm} style={{ margin: "0.45rem 0" }}>
               <input
@@ -211,6 +225,13 @@ export function KundenSeite({ kundeId, neu, onFehler }: { kundeId: number | null
                 onChange={(event) => setSuche(event.target.value)}
               />
             </form>
+            {(suche.trim() || sortierung) && (
+              <div className="actions filter-zeile">
+                <button type="button" className="secondary kompakt-knopf" onClick={() => { setSuche(""); setSortierung(null); setAnker(-1); }}>
+                  Filter leeren
+                </button>
+              </div>
+            )}
             <div className="liste-scroll">
               <DatenListe
                 zeilen={sichtbar}
@@ -220,12 +241,17 @@ export function KundenSeite({ kundeId, neu, onFehler }: { kundeId: number | null
                 gewaehlt={gewaehlt}
                 sortierung={sortierung}
                 onSort={(spalte) => setSortierung((bisher) => bisher?.spalte === spalte ? { spalte, richtung: bisher.richtung === "ab" ? "auf" : "ab" } : { spalte, richtung: "ab" })}
-                onZeile={(event, index) => {
+                karte={(kunde) => ({
+                  titel: kunde.name1 || "—",
+                  text: [`Nr. ${kunde.kunden_id}`, `${kunde.plz} ${kunde.ort}`.trim()].filter(Boolean).join(" · "),
+                })}
+                onZeile={async (event, index) => {
                   const ids = sichtbar.map((kunde) => kunde.kunden_id);
+                  if (ids[index] !== kundeId && !(await darfVerlassen())) return;
                   const ergebnis = zeilenWahl(event, index, ids, gewaehlt, anker);
                   setGewaehlt(ergebnis.ids);
                   setAnker(ergebnis.anker);
-                  gehe("/kunden/" + ids[index]);
+                  void gehe("/kunden/" + ids[index], true);
                 }}
                 spalten={[
                   { key: "nummer", titel: "Nr.", zelle: (kunde) => kunde.kunden_id, nowrap: true },
@@ -249,7 +275,9 @@ export function KundenSeite({ kundeId, neu, onFehler }: { kundeId: number | null
                 <h2>{aktiv.kunden_id ? (aktiv.name1 || `Kunde ${aktiv.kunden_id}`) : "Neuer Kunde"}</h2>
                 {aktiv.kunden_id > 0 && <p className="hinweis detail-untertitel">Kunden-Nr. {aktiv.kunden_id}</p>}
               </div>
-              <div className="actions" style={{ margin: 0 }}>
+            </div>
+            <div className="werkzeug-leiste klebt">
+              <div className="haupt-aktionen">
                 <button type="button" onClick={() => void speichern()}>Speichern</button>
                 {aktiv.kunden_id > 0 && (
                   <button type="button" className="secondary" onClick={() => void rechnungAnlegen()}>
@@ -257,6 +285,11 @@ export function KundenSeite({ kundeId, neu, onFehler }: { kundeId: number | null
                   </button>
                 )}
               </div>
+              {aktiv.kunden_id > 0 && (
+                <AktionsMenue titel="Mehr" resetKey={aktiv.kunden_id}>
+                  <button type="button" className="menue-gefahr" onClick={() => void loeschen()}>Kunde löschen</button>
+                </AktionsMenue>
+              )}
             </div>
 
             {meldung && <p className="erfolg-hinweis" role="status">{meldung}</p>}
@@ -294,10 +327,6 @@ export function KundenSeite({ kundeId, neu, onFehler }: { kundeId: number | null
                 <label>Umsatzsteuer-ID<input value={aktiv.umsatzsteuer_id} placeholder="z. B. DE123456789" onChange={(event) => feld("umsatzsteuer_id", event.target.value)} /></label>
               </fieldset>
             </div>
-            <div className="liste-werkzeug" style={{ marginTop: "0.85rem" }}>
-              <button type="button" onClick={() => void speichern()}>Kunde speichern</button>
-              {aktiv.kunden_id > 0 && <button type="button" className="danger" onClick={() => void loeschen()}>Kunde löschen</button>}
-            </div>
             {aktiv.kunden_id > 0 && (
               <div style={{ marginTop: "1.2rem" }}>
                 <h3>Bisherige Rechnungen ({rechnungen.length})</h3>
@@ -310,12 +339,11 @@ export function KundenSeite({ kundeId, neu, onFehler }: { kundeId: number | null
                         <tr>
                           <th>Re-Nr.</th>
                           <th>Datum</th>
-                          <th className="zelle-rechts">Netto</th>
+                          <th className="zelle-rechts nur-desktop-zelle">Netto</th>
                           <th className="zelle-rechts">Brutto</th>
-                          <th className="zelle-rechts">Bezahlt</th>
                           <th>Zahlung</th>
-                          <th>Serie</th>
-                          <th />
+                          <th className="nur-desktop-zelle">Serie</th>
+                          <th className="nur-desktop-zelle" />
                         </tr>
                       </thead>
                       <tbody>
@@ -333,12 +361,11 @@ export function KundenSeite({ kundeId, neu, onFehler }: { kundeId: number | null
                           >
                             <td className="zelle-nowrap">{rechnung.archiv ? (rechnung.rechnungs_nr ? `${rechnung.rechnungs_nr} (Archiv)` : "Archiv") : (rechnung.rechnungs_nr || "Entwurf")}</td>
                             <td className="zelle-nowrap">{datumDE(rechnung.datum)}</td>
-                            <td className="zelle-rechts zelle-nowrap">{geld(rechnung.netto)}</td>
+                            <td className="zelle-rechts zelle-nowrap nur-desktop-zelle">{geld(rechnung.netto)}</td>
                             <td className="zelle-rechts zelle-nowrap">{geld(rechnung.brutto)}</td>
-                            <td className="zelle-rechts zelle-nowrap">{geld(rechnung.bezahlt)}</td>
-                            <td className="zelle-nowrap">{datumDE(rechnung.bezahlt_am) || "—"}</td>
-                            <td className="zelle-nowrap">{rechnung.wiedervorlage_termin ? `${datumDE(rechnung.wiedervorlage_termin)}${rechnung.wiederholung_monate ? ` (${rechnung.wiederholung_monate} M.)` : ""}` : "—"}</td>
-                            <td className="zelle-rechts zelle-nowrap">
+                            <td className="zelle-nowrap"><RechnungStatus rechnung={rechnung} /><span className="status-zusatz nur-desktop-inline">{zahlungText(rechnung)}</span></td>
+                            <td className="zelle-nowrap nur-desktop-zelle">{rechnung.wiedervorlage_termin ? `${datumDE(rechnung.wiedervorlage_termin)}${rechnung.wiederholung_monate ? ` (${rechnung.wiederholung_monate} M.)` : ""}` : "—"}</td>
+                            <td className="zelle-rechts zelle-nowrap nur-desktop-zelle">
                               <button
                                 type="button"
                                 className="secondary kompakt-knopf"
