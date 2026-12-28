@@ -49,6 +49,7 @@ def pdf_verkleinern(inhalt: bytes) -> bytes:
                     doc.rewrite_images(
                         dpi_threshold=_DPI_GRENZE, dpi_target=_DPI_ZIEL, quality=_BILD_QUALITAET, bitonal=False
                     )
+                    _masken_verkleinern(doc)
                     doc.subset_fonts()
                 neu = doc.tobytes(garbage=4, deflate=True, use_objstms=1, no_new_id=True)
             if len(neu) > len(inhalt) * (1 - _MIN_ERSPARNIS):
@@ -98,6 +99,36 @@ def _bilder_grau(doc: pymupdf.Document) -> None:
             doc.xref_set_key(xref, "ColorSpace", "/DeviceGray")
             for schluessel in ("DecodeParms", "Decode"):
                 doc.xref_set_key(xref, schluessel, "null")
+
+
+def _masken_verkleinern(doc: pymupdf.Document) -> None:
+    """Transparenzmasken auf Druckgröße bringen. rewrite_images lässt sie in voller Auflösung."""
+    from PIL import Image
+
+    druck: dict[int, tuple[float, float]] = {}
+    for seite in doc:
+        for bild in seite.get_images():
+            if not bild[1]:
+                continue
+            for _rect, m in seite.get_image_rects(bild[0], transform=True):
+                breite, hoehe = druck.get(bild[1], (0.0, 0.0))
+                druck[bild[1]] = (max(breite, abs(complex(m.a, m.b)) / 72), max(hoehe, abs(complex(m.c, m.d)) / 72))
+    for xref, (breite, hoehe) in druck.items():
+        if not breite or not hoehe:
+            continue
+        # Matte verlangt gleiche Größe wie das Bild.
+        if doc.xref_get_key(xref, "BitsPerComponent")[1] != "8" or doc.xref_get_key(xref, "Matte")[0] != "null":
+            continue
+        pix = pymupdf.Pixmap(doc, xref)
+        if pix.n != 1 or min(pix.width / breite, pix.height / hoehe) <= _DPI_GRENZE:
+            continue
+        ziel = (max(1, round(breite * _DPI_ZIEL)), max(1, round(hoehe * _DPI_ZIEL)))
+        maske = Image.frombytes("L", (pix.width, pix.height), pix.samples).resize(ziel, Image.Resampling.BOX)
+        doc.update_stream(xref, maske.tobytes())
+        doc.xref_set_key(xref, "Width", str(ziel[0]))
+        doc.xref_set_key(xref, "Height", str(ziel[1]))
+        # Der Wert Decode bleibt; gelesen wurden die Rohwerte.
+        doc.xref_set_key(xref, "DecodeParms", "null")
 
 
 def _gleicher_inhalt(alt: pymupdf.Document, neu: pymupdf.Document) -> bool:

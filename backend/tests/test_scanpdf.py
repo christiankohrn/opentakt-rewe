@@ -73,6 +73,23 @@ def test_text_pdf_mit_bild_wird_kleiner_und_behaelt_text():
         assert "Betrag 19,99 EUR" in doc[0].get_text()
 
 
+def test_uebergrosse_transparenzmaske_wird_kleiner():
+    logo = Image.effect_noise((3000, 1500), 60).convert("RGB")
+    logo.putalpha(Image.linear_gradient("L").resize((3000, 1500)))
+    puffer = io.BytesIO()
+    logo.save(puffer, format="PNG")
+    with pymupdf.open() as doc:
+        seite = doc.new_page(width=595, height=841)
+        seite.insert_image(pymupdf.Rect(200, 40, 344, 112), stream=puffer.getvalue())
+        seite.insert_text((40, 300), "Rechnung 12345 Betrag 19,99 EUR " * 3)
+        original = doc.tobytes()
+    neu = pdf_verkleinern(original)
+    assert len(neu) < len(original) // 10
+    with pymupdf.open(stream=neu, filetype="pdf") as doc:
+        maske = pymupdf.Pixmap(doc, doc[0].get_images()[0][1])
+        assert (maske.width, maske.height) == (400, 200)
+
+
 def test_pdf_mit_xml_bleibt_byte_fuer_byte():
     with pymupdf.open(stream=_glatte_seite("Rechnung 12345 " * 4), filetype="pdf") as doc:
         doc.embfile_add("factur-x.xml", b"<rechnung/>")
