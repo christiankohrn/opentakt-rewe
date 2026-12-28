@@ -1,5 +1,5 @@
 import { useEffect, useState, type DragEvent } from "react";
-import { ApiFehler, api, dateiSpeichern, datumDE, geld, hatExterneDateien } from "./api";
+import { ApiFehler, api, dateiSpeichern, dateigroesse, datumDE, geld, hatExterneDateien } from "./api";
 import { AblegenModal, DateiImportKnopf } from "./Ablegen";
 import { BelegAnsicht } from "./Belege";
 import { fragen } from "./dialog";
@@ -39,6 +39,7 @@ type AbrechnungDatei = {
   geliefert: number;
   datev_gesendet: string | null;
   datei_vorhanden: boolean;
+  groesse: number | null;
 };
 
 type ExportVorgangEintrag = {
@@ -717,7 +718,7 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
               }}
               karte={(eintrag) => ({
                 titel: eintrag.dateiname,
-                text: `${kontoName(kategorien, eintrag.quelle)} · ${eintrag.von && eintrag.bis ? `${datumDE(eintrag.von)} – ${datumDE(eintrag.bis)}` : datumDE(eintrag.eingang) || "ohne Datum"}`,
+                text: `${kontoName(kategorien, eintrag.quelle)} · ${eintrag.von && eintrag.bis ? `${datumDE(eintrag.von)} – ${datumDE(eintrag.bis)}` : datumDE(eintrag.eingang) || "ohne Datum"}${eintrag.groesse === null ? "" : ` · ${dateigroesse(eintrag.groesse)}`}`,
                 marken: (
                   <>
                     <span className="status-badge gedaempft">{eintrag.zugeordnet} von {eintrag.umsaetze} mit Beleg</span>
@@ -728,6 +729,7 @@ export function KontozeilenSeite({ bewegungId, onFehler }: { bewegungId: number 
               spalten={[
                 { key: "quelle", titel: "Konto", zelle: (eintrag) => kontoName(kategorien, eintrag.quelle), nowrap: true },
                 { key: "dateiname", titel: "Abrechnungsdatei", zelle: (eintrag) => eintrag.dateiname },
+                { key: "groesse", titel: "Größe", zelle: (eintrag) => dateigroesse(eintrag.groesse), ausrichtung: "rechts", nowrap: true },
                 { key: "zeitraum", titel: "Zeitraum", zelle: (eintrag) => eintrag.von && eintrag.bis ? `${datumDE(eintrag.von)} – ${datumDE(eintrag.bis)}` : datumDE(eintrag.eingang) || "—", nowrap: true },
                 { key: "umsaetze", titel: "Umsätze", zelle: (eintrag) => `${eintrag.zugeordnet}/${eintrag.umsaetze} Belege · ${eintrag.geprueft} gepr.`, nowrap: true },
                 { key: "stb", titel: "An StB", zelle: (eintrag) => eintrag.datev_gesendet ? datumDE(eintrag.datev_gesendet) : `${eintrag.geliefert} von ${eintrag.umsaetze}`, nowrap: true },

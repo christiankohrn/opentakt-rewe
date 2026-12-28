@@ -1,9 +1,10 @@
-"""Große Foto-Belege verkleinern.
+"""Belege für die Archivierung verkleinern.
 
-Handy-Scans legen den Beleg oft als großes PNG in eine A4-Seite oder
-schicken das Foto selbst als Anhang. JPEG wird anschließend ein PDF,
-weil der Steuerberater-Versand PDF und TIFF annimmt. Text-PDFs und
-Dateien mit Anhang bleiben unberührt. Kleine Bilder ebenfalls.
+PDFs mit eingebetteter Datei (E-Rechnung mit XML) und signierte PDFs
+bleiben Byte für Byte im Original. Scans werden zu Graustufen, in
+anderen PDFs werden Bilder neu gepackt und Schriften auf die benutzten
+Zeichen gekürzt. Weichen Text oder Seitenbild danach ab, gilt das Original.
+JPEG wird ein PDF, weil der Steuerberater-Versand PDF und TIFF annimmt.
 """
 
 import io
@@ -12,41 +13,117 @@ from pathlib import Path
 import pymupdf
 
 _MIN_DATEI = 400_000
-_MIN_BILD = 300_000
+_MIN_PDF = 20_000
+_MIN_ERSPARNIS = 0.15
 _MAX_TEXT = 40
+_BILD_QUALITAET = 50
+_DPI_GRENZE = 320
+_DPI_ZIEL = 200
+_MAX_ABWEICHUNG = 40
 _FOTO_KANTE = 2400
-_FOTO_QUALITAET = 70
+# Zwischenstand vor der PDF-Verkleinerung, daher noch hohe Qualität.
+_FOTO_QUALITAET = 90
 _FOTO_ENDUNGEN = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".bmp", ".heic", ".heif"}
 
 
-def scan_pdf_verkleinern(inhalt: bytes) -> bytes:
-    if not inhalt.startswith(b"%PDF") or len(inhalt) < _MIN_DATEI:
+def beleg_verkleinern(dateiname: str, inhalt: bytes) -> tuple[str, bytes]:
+    """Kleinste gut lesbare Fassung eines Belegs. Im Zweifel unverändert."""
+    if not inhalt.startswith(b"%PDF"):
+        dateiname, inhalt = foto_verkleinern(dateiname, inhalt)
+        dateiname, inhalt = jpg_als_pdf(dateiname, inhalt)
+    return dateiname, pdf_verkleinern(inhalt)
+
+
+def pdf_verkleinern(inhalt: bytes) -> bytes:
+    if not inhalt.startswith(b"%PDF") or len(inhalt) < _MIN_PDF:
         return inhalt
     try:
-        doc = pymupdf.open(stream=inhalt, filetype="pdf")
+        with pymupdf.open(stream=inhalt, filetype="pdf") as original:
+            if original.needs_pass or _bleibt_original(original):
+                return inhalt
+            scan = len("".join(seite.get_text() for seite in original).strip()) <= _MAX_TEXT
+            with pymupdf.open(stream=inhalt, filetype="pdf") as doc:
+                if scan:
+                    _bilder_grau(doc)
+                else:
+                    doc.rewrite_images(
+                        dpi_threshold=_DPI_GRENZE, dpi_target=_DPI_ZIEL, quality=_BILD_QUALITAET, bitonal=False
+                    )
+                    doc.subset_fonts()
+                neu = doc.tobytes(garbage=4, deflate=True, use_objstms=1, no_new_id=True)
+            if len(neu) > len(inhalt) * (1 - _MIN_ERSPARNIS):
+                return inhalt
+            with pymupdf.open(stream=neu, filetype="pdf") as ergebnis:
+                return neu if _gleicher_inhalt(original, ergebnis) else inhalt
     except Exception:
         return inhalt
-    try:
-        if doc.embfile_count():
-            return inhalt
-        text = "".join(seite.get_text() for seite in doc).strip()
-        if len(text) > _MAX_TEXT:
-            return inhalt
-        if not _hat_grosses_bild(doc):
-            return inhalt
-        doc.rewrite_images(quality=70)
-        neu = doc.tobytes(garbage=4, deflate=True)
-    except Exception:
-        return inhalt
-    finally:
-        doc.close()
-    if not neu.startswith(b"%PDF") or len(neu) >= len(inhalt):
-        return inhalt
-    return neu
+
+
+def _bleibt_original(doc: pymupdf.Document) -> bool:
+    if doc.embfile_count() or doc.get_sigflags() > 0:
+        return True
+    for xref in range(1, doc.xref_length()):
+        try:
+            if doc.xref_get_key(xref, "Type")[1] == "/EmbeddedFile" or doc.xref_get_key(xref, "EF")[0] != "null":
+                return True
+        except Exception:
+            # Freie Nummern im Verzeichnis haben kein Objekt.
+            continue
+    return False
+
+
+def _bilder_grau(doc: pymupdf.Document) -> None:
+    """Scanbilder als graues JPEG. Document.recolor verschiebt solche Bilder, darum von Hand."""
+    from PIL import Image
+
+    fertig: set[int] = set()
+    for seite in doc:
+        for xref, maske, _breite, _hoehe, bits, *_ in seite.get_images():
+            if xref in fertig or maske or bits != 8:
+                continue
+            fertig.add(xref)
+            pix = pymupdf.Pixmap(doc, xref)
+            if pix.colorspace is None or pix.alpha:
+                continue
+            if pix.colorspace.n != 1:
+                pix = pymupdf.Pixmap(pymupdf.csGRAY, pix)
+            puffer = io.BytesIO()
+            Image.frombytes("L", (pix.width, pix.height), pix.samples).save(
+                puffer, format="JPEG", quality=_BILD_QUALITAET, optimize=True
+            )
+            if puffer.tell() >= len(doc.xref_stream_raw(xref)):
+                continue
+            doc.update_stream(xref, puffer.getvalue(), compress=False)
+            doc.xref_set_key(xref, "Filter", "/DCTDecode")
+            doc.xref_set_key(xref, "ColorSpace", "/DeviceGray")
+            for schluessel in ("DecodeParms", "Decode"):
+                doc.xref_set_key(xref, schluessel, "null")
+
+
+def _gleicher_inhalt(alt: pymupdf.Document, neu: pymupdf.Document) -> bool:
+    """Gleiche Seiten, gleicher Text, gleiches Seitenbild (grau, in Blöcken verglichen)."""
+    from PIL import ImageChops
+
+    if len(alt) != len(neu):
+        return False
+    for links, rechts in zip(alt, neu):
+        if links.rect != rechts.rect or links.get_text().split() != rechts.get_text().split():
+            return False
+        unterschied = ImageChops.difference(_seitenbild(links), _seitenbild(rechts))
+        if unterschied.reduce(8).getextrema()[1] > _MAX_ABWEICHUNG:
+            return False
+    return True
+
+
+def _seitenbild(seite: pymupdf.Page):
+    from PIL import Image
+
+    pix = seite.get_pixmap(dpi=100, colorspace=pymupdf.csGRAY)
+    return Image.frombytes("L", (pix.width, pix.height), pix.samples)
 
 
 def foto_verkleinern(dateiname: str, inhalt: bytes) -> tuple[str, bytes]:
-    """Großes Belegfoto als JPEG mit begrenzter Kante. Sonst unverändert."""
+    """Großes Belegfoto als graues JPEG mit begrenzter Kante. Sonst unverändert."""
     endung = Path(dateiname or "").suffix.lower()
     if endung not in _FOTO_ENDUNGEN or len(inhalt) < _MIN_DATEI:
         return dateiname, inhalt
@@ -62,8 +139,7 @@ def foto_verkleinern(dateiname: str, inhalt: bytes) -> tuple[str, bytes]:
         bild = ImageOps.exif_transpose(Image.open(io.BytesIO(inhalt)))
         if max(bild.size) > _FOTO_KANTE:
             bild.thumbnail((_FOTO_KANTE, _FOTO_KANTE), Image.Resampling.LANCZOS)
-        if bild.mode not in {"RGB", "L"}:
-            bild = bild.convert("RGB")
+        bild = bild.convert("L")
         puffer = io.BytesIO()
         bild.save(puffer, format="JPEG", quality=_FOTO_QUALITAET, optimize=True)
         neu = puffer.getvalue()
@@ -106,16 +182,3 @@ def jpg_als_pdf(dateiname: str, inhalt: bytes) -> tuple[str, bytes]:
     if not neu.startswith(b"%PDF"):
         return dateiname, inhalt
     return str(Path(dateiname).with_suffix(".pdf")), neu
-
-
-def _hat_grosses_bild(doc: pymupdf.Document) -> bool:
-    """Großes PNG, TIFF oder unkomprimiertes Bild. JPEG bleibt."""
-    for seite in doc:
-        for bild in seite.get_images():
-            xref = bild[0]
-            filter_name = doc.xref_get_key(xref, "Filter")[1] or ""
-            if "DCTDecode" in filter_name:
-                continue
-            if len(doc.xref_stream(xref) or b"") >= _MIN_BILD:
-                return True
-    return False

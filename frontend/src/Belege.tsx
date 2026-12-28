@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
-import { ApiFehler, api, betragEingabe, datumDE, geld, hatExterneDateien } from "./api";
+import { ApiFehler, api, betragEingabe, dateigroesse, datumDE, geld, hatExterneDateien } from "./api";
 import { AblegenModal, DateiImportKnopf, KiAustauschDetails, type KiAustausch } from "./Ablegen";
 import { fragen } from "./dialog";
 import { KontoFilter, kontoName as nameDesKontos, useKategorien } from "./konten";
@@ -42,6 +42,7 @@ type Beleg = {
   datum_herkunft: string;
   partner_herkunft: string;
   ocr_status: string;
+  groesse: number | null;
   pruefung: string;
   ohne_bewegung?: boolean;
   bewegung_id?: number | null;
@@ -213,6 +214,7 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
         if (sortierung.spalte === "konto") return kontoName(beleg.quelle);
         if (sortierung.spalte === "zuordnung") return beleg.bewegung_id ? 1 : 0;
         if (sortierung.spalte === "stb") return beleg.datev_gesendet || "";
+        if (sortierung.spalte === "groesse") return beleg.groesse ?? -1;
         return beleg.dateiname;
       };
       const a = wert(links);
@@ -381,7 +383,7 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
           karte={(beleg) => ({
             titel: beleg.partner || beleg.dateiname,
             wert: beleg.betrag ? geld(beleg.betrag) : "—",
-            text: `${beleg.datum ? datumDE(beleg.datum) : "Ohne Belegdatum"} · ${kontoName(beleg.quelle)}`,
+            text: `${beleg.datum ? datumDE(beleg.datum) : "Ohne Belegdatum"} · ${kontoName(beleg.quelle)}${beleg.groesse === null ? "" : ` · ${dateigroesse(beleg.groesse)}`}`,
             marken: (
               <>
                 <span className={`status-badge ${beleg.bewegung_id ? "ok" : "offen"}`}>{beleg.bewegung_id ? "zugeordnet" : "kein Umsatz"}</span>
@@ -419,6 +421,7 @@ export function BelegeSeite({ belegId, onFehler }: { belegId: number | null; onF
             { key: "konto", titel: "Konto", zelle: (beleg) => kontoName(beleg.quelle), nowrap: true },
             { key: "zuordnung", titel: "Umsatz", zelle: (beleg) => beleg.bewegung_id ? "zugeordnet" : "kein Umsatz", nowrap: true },
             { key: "stb", titel: "An StB", zelle: (beleg) => beleg.datev_gesendet ? datumDE(beleg.datev_gesendet) : "nein", nowrap: true },
+            { key: "groesse", titel: "Größe", zelle: (beleg) => dateigroesse(beleg.groesse), ausrichtung: "rechts", nowrap: true },
             { key: "dateiname", titel: "Datei", zelle: (beleg) => beleg.dateiname },
           ]}
         />

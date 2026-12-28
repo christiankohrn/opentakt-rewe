@@ -1,4 +1,5 @@
-from datetime import date
+import hashlib
+from datetime import date, datetime
 from decimal import Decimal
 
 import pytest
@@ -782,3 +783,64 @@ def test_zugeordneter_beleg_uebernimmt_kontoart(session, ablage, erwartet):
         else:
             _haengen(session, bewegung, beleg, "automatisch")
         assert beleg.quelle == erwartet
+
+
+def test_uebersichten_nennen_dateigroesse(session, tmp_path):
+    from datetime import datetime
+
+    from app.belege import abrechnungen_uebersicht, beleg_dict
+
+    def beleg(datei, art):
+        zeile = Beleg(
+            sha256=datei, dateiname=datei, art=art, quelle="amex", datum=date(2026, 12, 1),
+            partner="", text_auszug="", pruefung="", datei=datei, erstellt=datetime(2026, 12, 1),
+        )
+        session.add(zeile)
+        session.flush()
+        return zeile
+
+    (tmp_path / "da.pdf").write_bytes(b"x" * 2048)
+    assert beleg_dict(beleg("da.pdf", "beleg"), None)["groesse"] == 2048
+    assert beleg_dict(beleg("weg.pdf", "beleg"), None)["groesse"] is None
+    assert beleg_dict(beleg("rechnung:7", "ausgang"), None)["groesse"] is None
+    (tmp_path / "abr.pdf").write_bytes(b"x" * 100)
+    beleg("abr.pdf", "abrechnung")
+    assert abrechnungen_uebersicht(session)[0]["groesse"] == 100
+
+
+def test_bestand_verkleinern_und_erneuter_import(session, tmp_path):
+    from app.belege import bestand_verkleinern
+    from tests.test_scanpdf import _glatte_seite
+
+    original = _glatte_seite("Rechnung 12345 Betrag 19,99 EUR " * 3)
+    (tmp_path / "alt.pdf").write_bytes(original)
+    beleg = Beleg(
+        sha256=hashlib.sha256(original).hexdigest(), dateiname="alt.pdf", art="beleg", quelle="amex",
+        partner="", text_auszug="", pruefung="", datei="alt.pdf", erstellt=datetime(2026, 12, 1),
+    )
+    session.add(beleg)
+    session.commit()
+
+    probe = bestand_verkleinern(session)
+    assert probe["verkleinert"] == 1
+    assert beleg.datei == "alt.pdf" and (tmp_path / "alt.pdf").read_bytes() == original
+
+    ergebnis = bestand_verkleinern(session, anwenden=True)
+    klein = (tmp_path / beleg.datei).read_bytes()
+    assert ergebnis["nachher"] == len(klein) < len(original)
+    assert not (tmp_path / "alt.pdf").exists()
+    assert bestand_verkleinern(session, anwenden=True)["verkleinert"] == 0
+    # Weder die gelieferte noch die verkleinerte Datei legt einen zweiten Beleg an.
+    for inhalt in (original, klein):
+        assert importiere(session, "alt.pdf", inhalt, "beleg", "amex")["beleg_id"] == beleg.beleg_id
+
+
+def test_import_legt_verkleinert_ab(session, tmp_path):
+    from tests.test_scanpdf import _glatte_seite
+
+    original = _glatte_seite("Rechnung 12345 Betrag 19,99 EUR " * 3)
+    ergebnis = importiere(session, "neu.pdf", original, "beleg", "amex")
+    beleg = session.get(Beleg, ergebnis["beleg_id"])
+    assert (tmp_path / beleg.datei).stat().st_size < len(original) // 2
+    assert beleg.sha256 == hashlib.sha256(original).hexdigest()
+    assert "19,99" in beleg.text_auszug

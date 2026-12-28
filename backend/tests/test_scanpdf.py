@@ -4,7 +4,7 @@ import os
 import pymupdf
 from PIL import Image
 
-from app.scanpdf import foto_verkleinern, jpg_als_pdf, scan_pdf_verkleinern
+from app.scanpdf import beleg_verkleinern, foto_verkleinern, jpg_als_pdf, pdf_verkleinern
 
 
 def _png_seite(mit_text: bool) -> bytes:
@@ -29,7 +29,7 @@ def _png_seite(mit_text: bool) -> bytes:
 def test_foto_pdf_wird_kleiner_und_bleibt_lesbar():
     original = _png_seite(False)
     assert len(original) > 400_000
-    neu = scan_pdf_verkleinern(original)
+    neu = pdf_verkleinern(original)
     assert neu.startswith(b"%PDF")
     assert len(neu) < len(original) // 2
     doc = pymupdf.open(stream=neu, filetype="pdf")
@@ -40,9 +40,56 @@ def test_foto_pdf_wird_kleiner_und_bleibt_lesbar():
         doc.close()
 
 
-def test_text_pdf_mit_bild_bleibt_unveraendert():
-    original = _png_seite(True)
-    assert scan_pdf_verkleinern(original) == original
+def _glatte_seite(text: str = "") -> bytes:
+    """Farbverlauf statt Rauschen, damit das Seitenbild nach dem Verkleinern vergleichbar bleibt."""
+    verlauf = Image.linear_gradient("L").resize((1200, 1600))
+    bild = Image.merge("RGB", (verlauf, verlauf.rotate(180), verlauf))
+    bild.putpixel((5, 5), (255, 0, 0))
+    puffer = io.BytesIO()
+    bild.save(puffer, format="PNG", compress_level=0)
+    with pymupdf.open() as doc:
+        seite = doc.new_page(width=595, height=841)
+        seite.insert_image(seite.rect, stream=puffer.getvalue())
+        if text:
+            seite.insert_text((40, 40), text)
+        return doc.tobytes()
+
+
+def test_scan_wird_grau_und_bleibt_an_seinem_platz():
+    original = _glatte_seite()
+    neu = pdf_verkleinern(original)
+    assert len(neu) < len(original) // 2
+    with pymupdf.open(stream=neu, filetype="pdf") as doc:
+        assert doc[0].get_images()[0][5] == "DeviceGray"
+        assert doc[0].get_images()[0][2:4] == (1200, 1600)
+    assert pdf_verkleinern(original) == neu
+
+
+def test_text_pdf_mit_bild_wird_kleiner_und_behaelt_text():
+    original = _glatte_seite("Rechnung 12345 Betrag 19,99 EUR " * 3)
+    neu = pdf_verkleinern(original)
+    assert len(neu) < len(original) // 2
+    with pymupdf.open(stream=neu, filetype="pdf") as doc:
+        assert "Betrag 19,99 EUR" in doc[0].get_text()
+
+
+def test_pdf_mit_xml_bleibt_byte_fuer_byte():
+    with pymupdf.open(stream=_glatte_seite("Rechnung 12345 " * 4), filetype="pdf") as doc:
+        doc.embfile_add("factur-x.xml", b"<rechnung/>")
+        original = doc.tobytes()
+    assert beleg_verkleinern("rechnung.pdf", original) == ("rechnung.pdf", original)
+
+
+def test_abweichendes_ergebnis_wird_verworfen(monkeypatch):
+    from app import scanpdf
+
+    def kaputt(doc):
+        doc[0].clean_contents()
+        doc.update_stream(doc[0].get_contents()[0], b"")
+
+    monkeypatch.setattr(scanpdf, "_bilder_grau", kaputt)
+    original = _glatte_seite()
+    assert pdf_verkleinern(original) == original
 
 
 def test_grosses_foto_wird_kleiner():

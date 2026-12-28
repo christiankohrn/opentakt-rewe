@@ -65,6 +65,16 @@ def ordner() -> Path:
     return ziel
 
 
+def datei_groesse(beleg: Beleg) -> int | None:
+    """Größe der abgelegten Datei in Byte. None bei erzeugten Rechnungen oder fehlender Datei."""
+    if not beleg.datei or beleg.datei.startswith("rechnung:"):
+        return None
+    try:
+        return (ordner() / beleg.datei).stat().st_size
+    except OSError:
+        return None
+
+
 def beleg_inhalt_laden(session: Session, beleg: Beleg) -> bytes | None:
     if (beleg.datei or "").startswith("rechnung:"):
         from app.domain import berechne
@@ -95,23 +105,21 @@ def importiere(session: Session, dateiname: str, inhalt: bytes, art: str, quelle
         raise ValueError(f"Unbekannte Art {art}.")
     if not _quelle_gueltig(session, quelle):
         raise ValueError(f"Unbekannte Quelle {quelle}.")
-    from app.scanpdf import foto_verkleinern, jpg_als_pdf, scan_pdf_verkleinern
+    from app.scanpdf import beleg_verkleinern
 
-    if dateiname.lower().endswith(".pdf"):
-        inhalt = scan_pdf_verkleinern(inhalt)
-    else:
-        dateiname, inhalt = foto_verkleinern(dateiname, inhalt)
-        dateiname, inhalt = jpg_als_pdf(dateiname, inhalt)
+    # sha256 gehört zur gelieferten Datei, der Ablagename zur verkleinerten. Beide gelten als bekannt.
     digest = hashlib.sha256(inhalt).hexdigest()
-    vorhanden = session.scalar(select(Beleg).where(Beleg.sha256 == digest))
+    vorhanden = session.scalar(select(Beleg).where((Beleg.sha256 == digest) | Beleg.datei.startswith(digest)))
     if vorhanden is not None:
         return {"beleg_id": vorhanden.beleg_id, "neu": False, "umsaetze": 0, "hinweis": "Datei war schon importiert."}
-    datei = _speichern(digest, dateiname, inhalt)
     from app.ocr import text_ermitteln
 
     text, ocr_status, ocr_hinweis = text_ermitteln(dateiname, inhalt)
     if not text:
         text = _text(dateiname, inhalt)
+    # Erst lesen, dann verkleinern: Texterkennung und Umsätze nutzen die gelieferte Datei.
+    ablage_name, klein = beleg_verkleinern(dateiname, inhalt)
+    datei = _speichern(hashlib.sha256(klein).hexdigest(), ablage_name, klein)
     erkannt = beleg_erkennen(session, dateiname, text, inhalt)
     betrag = None
     datum = None
@@ -141,7 +149,7 @@ def importiere(session: Session, dateiname: str, inhalt: bytes, art: str, quelle
         pruefung = f"{pruefung}\n{ocr_hinweis}".strip() if pruefung else ocr_hinweis
     beleg = Beleg(
         sha256=digest,
-        dateiname=_sicher(dateiname),
+        dateiname=_sicher(ablage_name),
         art=art,
         quelle=quelle,
         betrag=betrag,
@@ -1043,6 +1051,7 @@ def abrechnungen_uebersicht(session: Session, konto: str = "") -> list[dict]:
             "geliefert": sum(1 for b in zeilen if b.datev_geliefert is not None),
             "datev_gesendet": beleg.datev_gesendet.isoformat(timespec="minutes") if beleg.datev_gesendet else None,
             "datei_vorhanden": (ordner() / beleg.datei).is_file(),
+            "groesse": datei_groesse(beleg),
         })
     return ergebnis
 
@@ -1081,6 +1090,36 @@ def _speichern(digest: str, dateiname: str, inhalt: bytes) -> str:
     if not ziel.exists():
         ziel.write_bytes(inhalt)
     return name
+
+
+def bestand_verkleinern(session: Session, anwenden: bool = False) -> dict:
+    """Vorhandene Belegdateien verkleinern. Ohne anwenden wird nur gerechnet."""
+    from app.scanpdf import beleg_verkleinern
+
+    ergebnis = {"belege": 0, "verkleinert": 0, "vorher": 0, "nachher": 0}
+    for beleg in list(session.scalars(select(Beleg).order_by(Beleg.beleg_id))):
+        if (beleg.datei or "").startswith("rechnung:"):
+            continue
+        pfad = ordner() / beleg.datei
+        if not pfad.is_file():
+            continue
+        inhalt = pfad.read_bytes()
+        name, klein = beleg_verkleinern(beleg.dateiname, inhalt)
+        ergebnis["belege"] += 1
+        ergebnis["vorher"] += len(inhalt)
+        ergebnis["nachher"] += len(klein)
+        if klein == inhalt:
+            continue
+        ergebnis["verkleinert"] += 1
+        if not anwenden:
+            continue
+        beleg.datei = _speichern(hashlib.sha256(klein).hexdigest(), name, klein)
+        beleg.dateiname = _sicher(name)
+        # Erst wenn die neue Datei in der Datenbank steht, darf die alte weg.
+        session.commit()
+        if session.scalar(select(Beleg.beleg_id).where(Beleg.datei == pfad.name).limit(1)) is None:
+            pfad.unlink()
+    return ergebnis
 
 
 def _text(dateiname: str, inhalt: bytes) -> str:
@@ -1808,6 +1847,7 @@ def beleg_dict(beleg: Beleg, bewegung: Bewegung | None) -> dict:
         "partner_herkunft": beleg.partner_herkunft or "",
         "pruefung": beleg.pruefung,
         "ocr_status": beleg.ocr_status or "",
+        "groesse": datei_groesse(beleg),
         "ohne_bewegung": beleg.art != "abrechnung" and bewegung is None,
         "bewegung_id": bewegung.bewegung_id if bewegung else None,
         "datev": vorschlag(beleg.quelle),

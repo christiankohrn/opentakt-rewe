@@ -10,8 +10,8 @@ from app.migration import migrationen_anwenden
 
 
 def main() -> None:
-    if len(sys.argv) < 2 or sys.argv[1] not in {"serie", "belege", "mailimport"}:
-        raise SystemExit("Verwendung: python -m app.cli serie | belege ORDNER | mailimport")
+    if len(sys.argv) < 2 or sys.argv[1] not in {"serie", "belege", "mailimport", "verkleinern"}:
+        raise SystemExit("Verwendung: python -m app.cli serie | belege ORDNER | mailimport | verkleinern [--anwenden]")
     migrationen_anwenden()
     init_engine()
     if sys.argv[1] == "serie":
@@ -19,6 +19,12 @@ def main() -> None:
             erzeugt = serie_lauf(session, date.today())
             session.commit()
             print(f"{len(erzeugt)} Rechnungen erzeugt")
+        return
+    if sys.argv[1] == "verkleinern":
+        from app.belege import bestand_verkleinern
+
+        with get_session() as session:
+            print(json.dumps(bestand_verkleinern(session, "--anwenden" in sys.argv[2:])))
         return
     if sys.argv[1] == "mailimport":
         from app.belege import zuordnen

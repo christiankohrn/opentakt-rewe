@@ -59,6 +59,12 @@ export function geld(wert: string | number | null | undefined): string {
   return new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" }).format(zahl);
 }
 
+export function dateigroesse(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined) return "—";
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / 1024 / 1024).toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB`;
+}
+
 export function betragEingabe(wert: string | number | null | undefined): string {
   if (wert === null || wert === undefined) return "";
   const roh = String(wert).trim();

@@ -4,6 +4,8 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Ve
 
 ## [Unreleased]
 
+- Belege und Abrechnungen zeigen in der Übersicht die Dateigröße. Die Belegliste lässt sich danach sortieren
+- Belege werden beim Import für die Archivierung verkleinert: Scans in Graustufen, in anderen PDFs kleinere Bilder und gekürzte Schriften. PDFs mit eingebettetem XML und signierte PDFs bleiben unverändert, ebenso alles, was nach dem Verkleinern anders aussähe. Vorhandene Belege verkleinert `python -m app.cli verkleinern --anwenden`; ohne `--anwenden` wird nur gerechnet
 - Neue Startseite „Übersicht“: überfällige und offene Rechnungen, Entwürfe, ungeprüfte Umsätze, Umsätze ohne Beleg und Belege ohne Umsatz. Jede Kachel öffnet die passend gefilterte Liste
 - Überfällige Rechnungen sind in Liste, Kundenakte und Rechnung rot und mit Text gekennzeichnet. Fällig wird eine Rechnung nach dem Zahlungsziel aus den Stammdaten; Entwürfe, Stornos und Archiv zählen nicht. Die Rechnungsliste lässt sich auf offen, überfällig und Entwürfe eingrenzen
 - Ungespeicherte Änderungen an Kunden, Rechnungen und Belegen gehen nicht mehr still verloren: Beim Wechsel, bei Zurück und beim Schließen des Tabs fragt die App nach. Aktionen in einer Rechnung (senden, bezahlen, stornieren, Kunde wechseln) sichern offene Eingaben vorher
