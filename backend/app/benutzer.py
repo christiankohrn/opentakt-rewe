@@ -1,12 +1,13 @@
 """Benutzerkonten. Nur Administratoren verwalten Konten."""
 
+import json
 import secrets
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.auth import benutzername_gueltig, benutzername_norm, bump_session_rev
-from app.models import Benutzer
+from app.models import AuditEreignis, BackupCode, Benutzer, MailToken, Passkey
 from app.security import hash_password
 
 MIN_PASSWORT = 8
@@ -114,6 +115,20 @@ def benutzer_aktualisieren(
     return benutzer
 
 
+def _audit_abloesen(session: Session, benutzer: Benutzer) -> None:
+    """Audit-Einträge bleiben erhalten: Statt des Verweises steht der Benutzername in den Daten."""
+    for ereignis in session.scalars(select(AuditEreignis).where(AuditEreignis.akteur_id == benutzer.benutzer_id)):
+        try:
+            daten = json.loads(ereignis.daten) if ereignis.daten else {}
+        except ValueError:
+            daten = ereignis.daten
+        if not isinstance(daten, dict):
+            daten = {"daten": daten}
+        daten["akteur"] = benutzer.benutzername
+        ereignis.daten = json.dumps(daten, ensure_ascii=False)
+        ereignis.akteur_id = None
+
+
 def benutzer_loeschen(session: Session, benutzer_id: int, bearbeiter: Benutzer) -> None:
     benutzer = session.get(Benutzer, benutzer_id)
     if benutzer is None:
@@ -122,6 +137,11 @@ def benutzer_loeschen(session: Session, benutzer_id: int, bearbeiter: Benutzer) 
         raise ValueError("Das eigene Konto lässt sich nicht löschen.")
     if _letzter_admin(session, benutzer):
         raise ValueError("Der letzte Administrator lässt sich nicht löschen.")
+    _audit_abloesen(session, benutzer)
+    for modell in (MailToken, BackupCode, Passkey):
+        session.execute(delete(modell).where(modell.benutzer_id == benutzer.benutzer_id))
+    # Ohne Beziehungen im Modell kennt SQLAlchemy die Reihenfolge nicht sicher.
+    session.flush()
     session.delete(benutzer)
     session.flush()
 

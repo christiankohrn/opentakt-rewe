@@ -10,7 +10,7 @@ from pathlib import Path
 
 from sqlalchemy import func, select, text
 
-from app.db import get_session, init_engine
+from app.db import get_session, init_engine, sequenz_nachziehen
 from app.models import Kunde, Option, Position, Rechnung
 
 DEFAULT_DLL = ""
@@ -126,20 +126,6 @@ def _leeren(session) -> None:
     session.execute(text("PRAGMA foreign_keys=ON"))
 
 
-def _setval(session, table: str, column: str) -> None:
-    bind = session.get_bind()
-    if bind is None or bind.dialect.name != "postgresql":
-        return
-    max_id = session.scalar(text(f"SELECT MAX({column}) FROM {table}"))
-    sequence = session.scalar(text("SELECT pg_get_serial_sequence(:table, :column)"), {"table": table, "column": column})
-    if not sequence:
-        return
-    if max_id is None:
-        session.execute(text("SELECT setval(:sequence, 1, false)"), {"sequence": sequence})
-    else:
-        session.execute(text("SELECT setval(:sequence, :max_id, true)"), {"sequence": sequence, "max_id": int(max_id)})
-
-
 def load_json(path: Path, replace: bool) -> None:
     daten = _read_jsonl(path)
     init_engine()
@@ -230,7 +216,7 @@ def load_json(path: Path, replace: bool) -> None:
             ("positionen", "positionen_id"),
             ("optionen", "optionen_id"),
         ):
-            _setval(session, table, column)
+            sequenz_nachziehen(session, table, column)
         session.commit()
         print(
             "kunden={k} rechnungen={r} positionen={p} optionen={o} zaehler={z}".format(

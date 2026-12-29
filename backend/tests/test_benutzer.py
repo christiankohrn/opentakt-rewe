@@ -1,6 +1,9 @@
+import json
+from datetime import timedelta
+
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import sessionmaker
 from starlette.requests import Request
 
@@ -8,10 +11,12 @@ from app.auth import authenticate, benutzer_dict, current_benutzer, write_sessio
 from app.benutzer import benutzer_aktualisieren, benutzer_anlegen, benutzer_loeschen, eigenes_passwort
 from app.config import get_settings
 from app.db import Base
-from app.models import Benutzer
+from app.audit import protokollieren
+from app.models import AuditEreignis, BackupCode, Benutzer, MailToken, Passkey
 from app.schemas import LoginIn, PasswortIn
 from app.seed import seed_if_empty
-from app.routes import login, me, passwort_aendern
+from app.routes import benutzer_entfernen, login, me, passwort_aendern
+from app.zeit import utcnow
 
 
 @pytest.fixture()
@@ -152,3 +157,48 @@ def test_inaktiver_kann_sich_nicht_anmelden(session, admin_pw):
     assert authenticate(session, "admin", admin_pw) is not None
     admin.aktiv = False
     assert authenticate(session, "admin", admin_pw) is None
+
+
+def test_loeschen_nach_anmeldung_behaelt_audit(session, admin_pw):
+    admin = seed_if_empty(session)
+    weg = benutzer_anlegen(session, "weg", "", "", "geheim123", "benutzer")
+    bleibt = benutzer_anlegen(session, "bleibt", "", "", "geheim123", "benutzer")
+    login(LoginIn(benutzername="weg", password="geheim123"), _request(), session)
+    protokollieren(session, "probe.json", weg, daten=json.dumps({"mfa": "totp"}))
+    protokollieren(session, "probe.text", weg, daten="kein JSON")
+    jetzt = utcnow()
+    for nutzer in (weg, bleibt):
+        uid = nutzer.benutzer_id
+        session.add(MailToken(benutzer_id=uid, zweck="reset", token_hash=f"t{uid}", laeuft_ab=jetzt + timedelta(hours=1), erstellt=jetzt))
+        session.add(BackupCode(benutzer_id=uid, code_hash="x", erstellt=jetzt))
+        session.add(Passkey(benutzer_id=uid, credential_id=f"c{uid}", public_key="x", erstellt=jetzt))
+    session.commit()
+    weg_id, bleibt_id = weg.benutzer_id, bleibt.benutzer_id
+    vorher = set(session.scalars(select(AuditEreignis.ereignis_id)))
+
+    assert benutzer_entfernen(weg_id, admin, session) == {"geloescht": weg_id}
+    session.commit()
+    session.expire_all()
+
+    assert session.get(Benutzer, weg_id) is None
+    for modell in (MailToken, BackupCode, Passkey):
+        assert session.scalars(select(modell.benutzer_id)).all() == [bleibt_id]
+    ereignisse = session.scalars(select(AuditEreignis)).all()
+    assert vorher <= {e.ereignis_id for e in ereignisse}
+    je_aktion = {e.aktion: e for e in ereignisse}
+    for aktion in ("anmeldung", "probe.json", "probe.text"):
+        assert je_aktion[aktion].akteur_id is None
+    assert json.loads(je_aktion["anmeldung"].daten) == {"akteur": "weg"}
+    assert json.loads(je_aktion["probe.json"].daten) == {"mfa": "totp", "akteur": "weg"}
+    assert json.loads(je_aktion["probe.text"].daten) == {"daten": "kein JSON", "akteur": "weg"}
+    assert je_aktion["seed"].akteur_id == admin.benutzer_id
+    assert je_aktion["seed"].daten is None
+    assert je_aktion["benutzer.loeschen"].akteur_id == admin.benutzer_id
+    assert json.loads(je_aktion["benutzer.loeschen"].daten) == {"benutzername": "weg"}
+
+
+def test_loeschen_unbekannt_ist_404(session, admin_pw):
+    admin = seed_if_empty(session)
+    with pytest.raises(HTTPException) as exc:
+        benutzer_entfernen(999, admin, session)
+    assert exc.value.status_code == 404

@@ -1,6 +1,6 @@
 from collections.abc import Iterator
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -40,6 +40,21 @@ def get_session() -> Session:
         init_engine()
     assert SessionLocal is not None
     return SessionLocal()
+
+
+def sequenz_nachziehen(session: Session, table: str, column: str) -> None:
+    """Stellt die Sequenz hinter die höchste ID, nachdem Zeilen mit fester ID angelegt wurden (nur PostgreSQL)."""
+    bind = session.get_bind()
+    if bind is None or bind.dialect.name != "postgresql":
+        return
+    max_id = session.scalar(text(f"SELECT MAX({column}) FROM {table}"))
+    sequence = session.scalar(text("SELECT pg_get_serial_sequence(:table, :column)"), {"table": table, "column": column})
+    if not sequence:
+        return
+    if max_id is None:
+        session.execute(text("SELECT setval(:sequence, 1, false)"), {"sequence": sequence})
+    else:
+        session.execute(text("SELECT setval(:sequence, :max_id, true)"), {"sequence": sequence, "max_id": int(max_id)})
 
 
 def get_db() -> Iterator[Session]:

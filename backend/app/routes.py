@@ -489,12 +489,15 @@ def benutzer_patchen(
 
 @router.delete("/benutzer/{benutzer_id}")
 def benutzer_entfernen(benutzer_id: int, admin: Benutzer = Depends(require_admin), db: Session = Depends(get_db)) -> dict:
+    benutzer = db.get(Benutzer, benutzer_id)
     try:
         benutzer_loeschen(db, benutzer_id, admin)
     except ValueError as exc:
         status = 404 if "nicht gefunden" in str(exc) else 400
         raise HTTPException(status_code=status, detail=str(exc)) from None
-    protokollieren(db, "benutzer.loeschen", admin, "benutzer", benutzer_id)
+    protokollieren(
+        db, "benutzer.loeschen", admin, "benutzer", benutzer_id, json.dumps({"benutzername": benutzer.benutzername})
+    )
     return {"geloescht": benutzer_id}
 
 
