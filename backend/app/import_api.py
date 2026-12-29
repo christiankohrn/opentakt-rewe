@@ -1,7 +1,8 @@
 """PDF-Upload ohne Browser-Sitzung.
 
-POST /api/import/belege erwartet Authorization: Bearer und den Token
-aus BELEG_UPLOAD_TOKEN. Ohne gesetzten Token bleibt die Schnittstelle aus.
+POST /api/import/belege erwartet Authorization: Bearer. Es gilt der Token
+aus BELEG_UPLOAD_TOKEN oder ein Zugriffstoken mit Schreibrecht aus den
+Einstellungen.
 """
 
 import secrets
@@ -9,6 +10,7 @@ import secrets
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
+from app.api_tokens import PRAEFIX, token_finden
 from app.belege import importiere, stand, zuordnen
 from app.config import get_settings
 from app.db import get_db
@@ -17,13 +19,21 @@ router = APIRouter(prefix="/api/import")
 _MAX_BYTES = 30 * 1024 * 1024
 
 
-def token_pruefen(authorization: str | None = Header(default=None)) -> None:
-    erwartet = (get_settings().beleg_upload_token or "").strip()
-    if not erwartet:
-        raise HTTPException(status_code=503, detail="Upload-Token ist nicht gesetzt.")
+def token_pruefen(authorization: str | None = Header(default=None), session: Session = Depends(get_db)) -> None:
     geliefert = ""
     if authorization and authorization.lower().startswith("bearer "):
         geliefert = authorization.split(" ", 1)[1].strip()
+    if geliefert.startswith(PRAEFIX):
+        token = token_finden(session, geliefert)
+        if token is not None:
+            if not token.schreiben:
+                raise HTTPException(status_code=403, detail="Dieser Token darf nur lesen.")
+            return
+    erwartet = (get_settings().beleg_upload_token or "").strip()
+    if not erwartet:
+        if geliefert.startswith(PRAEFIX):
+            raise HTTPException(status_code=401, detail="Token ungültig.")
+        raise HTTPException(status_code=503, detail="Upload-Token ist nicht gesetzt.")
     if not geliefert or not secrets.compare_digest(geliefert, erwartet):
         raise HTTPException(status_code=401, detail="Token ungültig.")
 

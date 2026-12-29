@@ -21,6 +21,7 @@ Wir bestätigen den Eingang in der Regel innerhalb weniger Tage und koordinieren
 
 - Authentifizierung und Sitzungen (Cookie, `BUCHHALTUNG_SESSION_SECRET`)
 - Zwei-Faktor, Passkeys, LDAP-Anbindung und Mail-Token (Einladung, Reset)
+- Zugriffstokens und Rechte der MCP-Schnittstelle (`/api/mcp`)
 - Rechte zwischen Benutzer und Administrator
 - Pfade und Uploads (Beleg-Uploads, DATEV-Export), SQL, XSS in der PWA
 - Leak von `.env`, Datenbank, Belegordner oder Seed-Passwörtern

@@ -150,6 +150,11 @@ def belege_liste(konto: str = "", session: Session = Depends(get_db)) -> list:
     _konto(konto, session)
     herkunft_nachziehen(session)
     zuordnen(session)
+    return belege_zeilen(session, konto)
+
+
+def belege_zeilen(session: Session, konto: str = "") -> list[dict]:
+    """Belegliste ohne Abgleich, also rein lesend."""
     belege = [
         beleg
         for beleg in session.scalars(select(Beleg).order_by(Beleg.beleg_id.desc()))
@@ -205,6 +210,11 @@ def bewegungen_liste(konto: str = "", session: Session = Depends(get_db)) -> lis
     kategorien_lesen(session)
     _konto(konto, session)
     zuordnen(session)
+    return bewegungen_zeilen(session, konto)
+
+
+def bewegungen_zeilen(session: Session, konto: str = "") -> list[dict]:
+    """Umsatzliste ohne Abgleich, also rein lesend."""
     karten = _karten(session)
     anzahlen = beleg_anzahlen(session)
     ids_je = beleg_ids_je(session)
@@ -367,12 +377,28 @@ async def beleg_hochladen(
     rechnungsnummer: str | None = Form(None),
     session: Session = Depends(get_db),
 ) -> dict:
-    inhalt = await datei.read()
+    return beleg_aufnehmen(
+        session, datei.filename or "beleg", await datei.read(), art, quelle, partner, betrag, datum, rechnungsnummer
+    )
+
+
+def beleg_aufnehmen(
+    session: Session,
+    dateiname: str,
+    inhalt: bytes,
+    art: str,
+    quelle: str,
+    partner: str | None = None,
+    betrag: str | None = None,
+    datum: str | None = None,
+    rechnungsnummer: str | None = None,
+) -> dict:
+    """Beleg ablegen, Angaben übernehmen und mit den Umsätzen abgleichen."""
     if len(inhalt) > 30 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Datei ist größer als 30 MB.")
     if not inhalt:
         raise HTTPException(status_code=400, detail="Die Datei ist leer.")
-    ergebnis = importiere(session, datei.filename or "beleg", inhalt, art, quelle)
+    ergebnis = importiere(session, dateiname, inhalt, art, quelle)
     beleg = session.get(Beleg, ergebnis["beleg_id"])
     if beleg is not None and ergebnis.get("neu"):
         _uebernehmen(session, beleg, partner, betrag, datum, rechnungsnummer)

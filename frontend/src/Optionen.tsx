@@ -3,6 +3,7 @@ import { ApiFehler, api } from "./api";
 import { fragen } from "./dialog";
 import { useUrlWahl } from "./nav";
 import { BenutzerSeite, type Benutzer } from "./Benutzer";
+import { TokenEinstellungen } from "./Tokens";
 import { IconAchtung, IconHaken, IconHerunterladen, IconInfo } from "./icons";
 import type { Kategorie } from "./konten";
 
@@ -72,7 +73,7 @@ type Partner = {
   anhang_ignore: string;
 };
 
-const REITER = ["stammdaten", "allgemein", "verbindung", "abrechnungen", "partner", "update", "benutzer"] as const;
+const REITER = ["stammdaten", "allgemein", "verbindung", "abrechnungen", "partner", "tokens", "update", "benutzer"] as const;
 type Reiter = (typeof REITER)[number];
 
 type UpdateInstalliert = {
@@ -760,6 +761,9 @@ export function EinstellungenSeite({ onFehler, istAdmin, aktuell }: { onFehler: 
         <button type="button" role="tab" aria-selected={reiter === "partner"} className={reiter === "partner" ? "reiter-knopf aktiv" : "reiter-knopf"} onClick={() => setReiter("partner")}>
           Partner
         </button>
+        <button type="button" role="tab" aria-selected={reiter === "tokens"} className={reiter === "tokens" ? "reiter-knopf aktiv" : "reiter-knopf"} onClick={() => setReiter("tokens")}>
+          MCP-Zugriff
+        </button>
         {istAdmin && (
           <button type="button" role="tab" aria-selected={reiter === "update"} className={reiter === "update" ? "reiter-knopf aktiv" : "reiter-knopf"} onClick={() => setReiter("update")}>
             Update
@@ -1440,6 +1444,8 @@ export function EinstellungenSeite({ onFehler, istAdmin, aktuell }: { onFehler: 
           </div>
         </form>
       )}
+
+      {reiter === "tokens" && <TokenEinstellungen aktuell={aktuell} onFehler={onFehler} />}
 
       {reiter === "update" && istAdmin && <UpdateKarte />}
 

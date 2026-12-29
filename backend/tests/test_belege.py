@@ -294,6 +294,7 @@ def test_start_wendet_migrationen_an(tmp_path, monkeypatch):
             verbindung.exec_driver_sql("DROP TABLE backup_codes")
             verbindung.exec_driver_sql("DROP TABLE passkeys")
             verbindung.exec_driver_sql("DROP TABLE audit_ereignisse")
+            verbindung.exec_driver_sql("DROP TABLE api_tokens")
         command.stamp(alembic_konfiguration(), "0006_lieferung")
         migrationen_anwenden()
         spalten = {spalte["name"] for spalte in inspect(engine).get_columns("rechnungen")}

@@ -4,6 +4,8 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Ve
 
 ## [Unreleased]
 
+- MCP-Server unter `/api/mcp`: KI-Programme können Rechnungen, Kunden, Belege, Umsätze, Abrechnungen, DATEV-Übergabe und Einstellungen lesen und bearbeiten. Tokens lassen sich unter Einstellungen → MCP-Zugriff erzeugen, benennen und widerrufen, wahlweise nur zum Lesen; gespeichert wird nur ein Hash. Schreibende Aufrufe stehen im Audit-Protokoll
+- `POST /api/import/belege` nimmt neben dem Upload-Token auch Zugriffstokens mit Schreibrecht an
 - Belege und Abrechnungen zeigen in der Übersicht die Dateigröße. Die Belegliste lässt sich danach sortieren
 - Belege werden beim Import für die Archivierung verkleinert: Scans in Graustufen, in anderen PDFs kleinere Bilder und gekürzte Schriften. PDFs mit eingebettetem XML und signierte PDFs bleiben unverändert, ebenso alles, was nach dem Verkleinern anders aussähe. Vorhandene Belege verkleinert `python -m app.cli verkleinern --anwenden`; ohne `--anwenden` wird nur gerechnet
 - Neue Startseite „Übersicht“: überfällige und offene Rechnungen, Entwürfe, ungeprüfte Umsätze, Umsätze ohne Beleg und Belege ohne Umsatz. Jede Kachel öffnet die passend gefilterte Liste

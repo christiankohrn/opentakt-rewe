@@ -259,6 +259,22 @@ class Passkey(Base):
     zuletzt_benutzt: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
+class ApiToken(Base):
+    """Zugriffstoken eines Benutzers für die MCP-Schnittstelle. Nur der Hash wird gespeichert."""
+
+    __tablename__ = "api_tokens"
+
+    token_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    benutzer_id: Mapped[int] = mapped_column(ForeignKey("benutzer.benutzer_id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    # Anfang des Klartexts zum Wiedererkennen in der Liste.
+    kennung: Mapped[str] = mapped_column(String(16), nullable=False)
+    schreiben: Mapped[bool] = mapped_column(Boolean, default=False)
+    erstellt: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    zuletzt_benutzt: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class AuditEreignis(Base):
     __tablename__ = "audit_ereignisse"
 

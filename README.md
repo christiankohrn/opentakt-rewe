@@ -22,6 +22,7 @@ Opentakt Rewe ist das zweite Produkt unter dem Namen Opentakt, nach [Opentakt Ze
 - DATEV-Export (ZIP mit Belegen, Weiterverarbeitungsdatei Dok.-Nr. 9226961) und DATEV-Versand per E-Mail
 - Stammdaten, Konten, Abrechnungskriterien und Geschäftspartner in den Einstellungen pflegbar; das System lernt aus Korrekturen
 - Optionale Azure-KI zur Belegerkennung (nur auf Knopfdruck)
+- MCP-Server für KI-Programme: Rechnungen, Kunden, Belege und Umsätze lesen und bearbeiten, mit Tokens aus den Einstellungen
 - Benutzerkonten mit Rollen, Zwei-Faktor (Authenticator-App + Backup-Codes), Passkeys, optional LDAP
 - Einladungen und Passwort-Resets per E-Mail, Audit-Protokoll für sicherheitsrelevante Aktionen
 - Hell- und Dunkelmodus
@@ -109,6 +110,35 @@ Umgebungsvariablen (lokal in `backend/.env`, Produktion in `/etc/buchhaltung.env
 | `LDAP_ENABLED`, `LDAP_URL`, `LDAP_BIND_DN`, `LDAP_BIND_PASSWORD`, `LDAP_USER_BASE`, `LDAP_USER_FILTER` | Optionale Anmeldung gegen LDAP/Active Directory |
 
 `.env`, `*.db` und Belegordner sind per `.gitignore` ausgeschlossen.
+
+## MCP-Zugriff
+
+KI-Programme, die das [Model Context Protocol](https://modelcontextprotocol.io) sprechen, erreichen die App unter `https://<DOMAIN>/api/mcp` (Streamable HTTP, lokal `http://127.0.0.1:8000/api/mcp`).
+
+1. **Einstellungen → MCP-Zugriff**: Namen vergeben, Rechte wählen, Token erzeugen. Der Klartext erscheint nur einmal; gespeichert wird nur ein Hash.
+2. Im KI-Programm einen MCP-Server vom Typ HTTP mit der Adresse anlegen und den Header `Authorization: Bearer <TOKEN>` mitgeben. Viele Programme lesen diese Form:
+
+```json
+{
+  "mcpServers": {
+    "opentakt-rewe": {
+      "type": "http",
+      "url": "https://rewe.firma.de/api/mcp",
+      "headers": { "Authorization": "Bearer rewe_…" }
+    }
+  }
+}
+```
+
+Ein Token handelt im Namen des Benutzers, der ihn erzeugt hat. **Nur lesen** zeigt dem Programm ausschließlich lesende Werkzeuge. **Lesen und schreiben** umfasst auch Mailversand, DATEV-Übergabe, Festschreiben und Löschen; diese Werkzeuge sind entsprechend gekennzeichnet, die Rückfrage stellt aber das KI-Programm. Wird das Konto gesperrt oder der Token widerrufen, endet der Zugriff sofort. Schreibende Aufrufe stehen im Audit-Protokoll (`mcp.…`).
+
+Nicht per MCP erreichbar sind Benutzer, Tokens, Passwörter, Zwei-Faktor, Passkeys, Updates und die Zugangsdaten für SMTP, Postfach und Azure.
+
+PDFs lassen sich mit einem Schreib-Token auch direkt hochladen:
+
+```bash
+curl -H "Authorization: Bearer <TOKEN>" -F "datei=@rechnung.pdf" https://rewe.firma.de/api/import/belege
+```
 
 ## Altdaten übernehmen (optional)
 
