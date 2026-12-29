@@ -4,6 +4,9 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Ve
 
 ## [Unreleased]
 
+- Eigenes Briefpapier: Unter Einstellungen → Stammdaten lassen sich ein Hintergrund (PDF, JPG oder PNG in A4) und die Farbe der Fußzeile hinterlegen. Beides erscheint auf Rechnungen und Mahnungen an Kunden, liegt in der Datenbank und damit im Backup. Steuerberater und DATEV bekommen weiter die kleine Fassung ohne Bild und Farbe
+- Rechnungs-PDF: Lange Freitexte laufen auf der nächsten Seite weiter, statt unten hinauszuragen. Leerzeilen im Freitext bleiben erhalten. Folgeseiten an Kunden haben einen kurzen Kopf und damit mehr Platz
+- „Aktuell“ in der Rechnungsliste zeigt alle Rechnungen der letzten 3 Monate, dazu ältere offene und alle Entwürfe
 - MCP-Server unter `/api/mcp`: KI-Programme können Rechnungen, Kunden, Belege, Umsätze, Abrechnungen, DATEV-Übergabe und Einstellungen lesen und bearbeiten. Tokens lassen sich unter Einstellungen → MCP-Zugriff erzeugen, benennen und widerrufen, wahlweise nur zum Lesen; gespeichert wird nur ein Hash. Schreibende Aufrufe stehen im Audit-Protokoll
 - `POST /api/import/belege` nimmt neben dem Upload-Token auch Zugriffstokens mit Schreibrecht an
 - Benutzer lassen sich auch löschen, wenn sie sich schon einmal angemeldet haben. Ihre Einträge im Audit-Protokoll bleiben mit dem Benutzernamen erhalten; Passkeys, Backup-Codes und offene Einmal-Links verschwinden mit dem Konto

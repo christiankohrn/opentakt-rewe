@@ -77,6 +77,7 @@ def datei_groesse(beleg: Beleg) -> int | None:
 
 def beleg_inhalt_laden(session: Session, beleg: Beleg) -> bytes | None:
     if (beleg.datei or "").startswith("rechnung:"):
+        from app.briefpapier import layout_lesen
         from app.domain import berechne
         from app.pdf import rechnung_pdf
 
@@ -93,7 +94,7 @@ def beleg_inhalt_laden(session: Session, beleg: Beleg) -> bytes | None:
             if rechnung.storno_zu_rechnung_id
             else None
         )
-        return rechnung_pdf(rechnung, original, briefpapier=True, stammdaten=stammdaten_lesen(session))
+        return rechnung_pdf(rechnung, original, stammdaten=stammdaten_lesen(session), layout=layout_lesen(session))
     pfad = ordner() / beleg.datei
     if not pfad.is_file():
         return None

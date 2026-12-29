@@ -228,7 +228,7 @@ def rechnungen_suchen(
     position: Annotated[str, Field(description="Teil einer Positionsbezeichnung")] = "",
     ansicht: Annotated[
         Literal["alle", "aktuell", "offen", "ueberfaellig", "entwuerfe", "serie", "archiv"],
-        Field(description="offen = gestellt und unbezahlt; aktuell = offen und Entwürfe; serie = Wiedervorlage fällig"),
+        Field(description="offen = gestellt und unbezahlt; aktuell = die letzten 3 Monate, dazu ältere offene und Entwürfe; serie = Wiedervorlage fällig"),
     ] = "alle",
     kunde_id: int | None = None,
     sortierung: Literal["", "nummer", "datum", "kunde", "brutto", "bezahlt"] = "",

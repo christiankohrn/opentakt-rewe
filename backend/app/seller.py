@@ -2,9 +2,8 @@
 
 Alle unternehmensbezogenen Angaben (Name, Adresse, Bank, Steuer, Fußzeile,
 Zahlungsziel) werden dynamisch aus der Datenbank (`optionen`) geladen.
-Das Rechnungslayout ist über `RechnungsLayout` entkoppelt, sodass Kunden später
-eigene Layouts hinterlegen können, während das Standardlayout rein schwarz-weiß
-und ohne Briefpapier/Farben arbeitet.
+Das Rechnungslayout ist über `RechnungsLayout` entkoppelt: Standard ist rein
+schwarz-weiß, ein eigenes Briefpapier kommt aus den Einstellungen (`app.briefpapier`).
 """
 
 from dataclasses import dataclass
@@ -61,12 +60,18 @@ class Stammdaten:
         return " • ".join(t for t in teile if t)
 
 
+FUSSZEILE_FARBE = "#000000"
+
+
 @dataclass
 class RechnungsLayout:
     """Layout-Konfiguration für Rechnungen (später pro Kunde/Mandant anpassbar)."""
 
     vorlage: str = "standard"
+    # Bild über die ganze Seite, nur in der Fassung an Kunden (siehe app.briefpapier).
     nutze_briefpapier: bool = False
+    briefpapier: bytes | None = None
+    fusszeile_farbe: str = FUSSZEILE_FARBE
     zeige_qr_code: bool = True
     zeige_absenderzeile: bool = True
     zeige_kontaktdaten: bool = True

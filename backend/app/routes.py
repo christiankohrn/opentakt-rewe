@@ -1,7 +1,7 @@
 import json
 from datetime import date, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from sqlalchemy import and_, case, func, nulls_last, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -69,6 +69,7 @@ from app.zugangsmail import (
     zugangstoken_suchen,
 )
 from app.domain import (
+    add_months,
     berechne,
     bereite_druck,
     kopiere_rechnung,
@@ -85,6 +86,8 @@ from app.domain import (
     zaehler_holen,
     ersetze_positionen,
 )
+from app import briefpapier
+from app.briefpapier import layout_lesen
 from app.kategorien import (
     kategorie_aktualisieren,
     kategorie_anlegen,
@@ -119,6 +122,7 @@ from app.schemas import (
     NeueRechnungIn,
     KategorieIn,
     KategorieNeuIn,
+    BriefpapierIn,
     StammdatenIn,
     VersandOptionenIn,
     NummerIn,
@@ -719,6 +723,7 @@ def _unbezahlt():
     )
 
 
+AKTUELL_MONATE = 3
 ANSICHTEN = {"aktuell", "offen", "ueberfaellig", "entwuerfe", "serie", "alle", "archiv"}
 
 
@@ -745,7 +750,9 @@ def rechnungen_filtern(ansicht: str, name: str, position: str, kunde_id: int | N
     elif ansicht == "serie":
         stmt = stmt.where(Rechnung.wiedervorlage_termin <= date.today())
     elif ansicht != "alle":
-        stmt = stmt.where(Rechnung.archiv.is_(False), or_(_entwurf(), Rechnung.bezahlt < Rechnung.brutto))
+        # Alles, was noch etwas zu tun gibt, und dazu die letzten Monate komplett.
+        ab = add_months(date.today(), -AKTUELL_MONATE)
+        stmt = stmt.where(Rechnung.archiv.is_(False), or_(_entwurf(), Rechnung.bezahlt < Rechnung.brutto, Rechnung.datum >= ab))
     return stmt
 
 
@@ -853,6 +860,43 @@ def stammdaten_anzeigen(db: Session = Depends(get_db), _: Benutzer = Depends(req
 def stammdaten_setzen(body: StammdatenIn, db: Session = Depends(get_db), _: Benutzer = Depends(require_login)) -> dict:
     gespeichert = stammdaten_schreiben(db, body.model_dump())
     return stammdaten_dict(gespeichert)
+
+
+@router.get("/optionen/briefpapier")
+def briefpapier_anzeigen(db: Session = Depends(get_db), _: Benutzer = Depends(require_login)) -> dict:
+    return briefpapier.stand(db)
+
+
+@router.get("/optionen/briefpapier/bild")
+def briefpapier_bild(db: Session = Depends(get_db), _: Benutzer = Depends(require_login)) -> Response:
+    bild = briefpapier.bild_lesen(db)
+    if bild is None:
+        raise HTTPException(status_code=404, detail="Kein Briefpapier hinterlegt.")
+    return Response(content=bild, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@router.post("/optionen/briefpapier")
+def briefpapier_hochladen(datei: UploadFile = File(...), db: Session = Depends(get_db), _: Benutzer = Depends(require_login)) -> dict:
+    try:
+        briefpapier.bild_schreiben(db, datei.file.read(briefpapier.MAX_BYTES + 1))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return briefpapier.stand(db)
+
+
+@router.put("/optionen/briefpapier")
+def briefpapier_farbe(body: BriefpapierIn, db: Session = Depends(get_db), _: Benutzer = Depends(require_login)) -> dict:
+    try:
+        briefpapier.farbe_schreiben(db, body.fusszeile_farbe)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return briefpapier.stand(db)
+
+
+@router.delete("/optionen/briefpapier")
+def briefpapier_loeschen(db: Session = Depends(get_db), _: Benutzer = Depends(require_login)) -> dict:
+    briefpapier.bild_entfernen(db)
+    return briefpapier.stand(db)
 
 
 @router.delete("/kategorien/{schluessel}")
@@ -1067,7 +1111,7 @@ def rechnung_vorschau(rechnungs_id: int, db: Session = Depends(get_db), _: Benut
     rechnung = _rechnung(db, rechnungs_id)
     berechne(rechnung)
     original = db.get(Rechnung, rechnung.storno_zu_rechnung_id) if rechnung.storno_zu_rechnung_id else None
-    pdf = rechnung_pdf(rechnung, original, stammdaten=stammdaten_lesen(db))
+    pdf = rechnung_pdf(rechnung, original, stammdaten=stammdaten_lesen(db), layout=layout_lesen(db))
     name = rechnung.rechnungs_nr or f"Entwurf_{rechnung.rechnungs_id}"
     return Response(
         content=pdf,
@@ -1083,7 +1127,7 @@ def rechnung_vorschau_info(rechnungs_id: int, db: Session = Depends(get_db), _: 
     rechnung = _rechnung(db, rechnungs_id)
     berechne(rechnung)
     original = db.get(Rechnung, rechnung.storno_zu_rechnung_id) if rechnung.storno_zu_rechnung_id else None
-    pdf = rechnung_pdf(rechnung, original, stammdaten=stammdaten_lesen(db))
+    pdf = rechnung_pdf(rechnung, original, stammdaten=stammdaten_lesen(db), layout=layout_lesen(db))
     return {"art": "pdf", "seiten": pdf_seiten_anzahl(pdf)}
 
 
@@ -1096,7 +1140,7 @@ def rechnung_vorschau_seite(
     rechnung = _rechnung(db, rechnungs_id)
     berechne(rechnung)
     original = db.get(Rechnung, rechnung.storno_zu_rechnung_id) if rechnung.storno_zu_rechnung_id else None
-    pdf = rechnung_pdf(rechnung, original, stammdaten=stammdaten_lesen(db))
+    pdf = rechnung_pdf(rechnung, original, stammdaten=stammdaten_lesen(db), layout=layout_lesen(db))
     try:
         png = pdf_seite_png(pdf, seite)
     except ValueError as exc:
@@ -1179,7 +1223,7 @@ def rechnung_drucken(rechnungs_id: int, body: DruckIn, db: Session = Depends(get
     berechne(rechnung)
     bereite_druck(db, rechnung, date.today(), body.datum_auf_heute)
     original = db.get(Rechnung, rechnung.storno_zu_rechnung_id) if rechnung.storno_zu_rechnung_id else None
-    pdf = rechnung_pdf(rechnung, original, stammdaten=stammdaten_lesen(db))
+    pdf = rechnung_pdf(rechnung, original, stammdaten=stammdaten_lesen(db), layout=layout_lesen(db))
     db.commit()
     return _pdf_response(pdf, f"Rechnung_{rechnung.rechnungs_nr}.pdf")
 
@@ -1188,7 +1232,7 @@ def rechnung_drucken(rechnungs_id: int, body: DruckIn, db: Session = Depends(get
 def rechnung_mahnung(rechnungs_id: int, db: Session = Depends(get_db), _: Benutzer = Depends(require_login)) -> Response:
     rechnung = _rechnung(db, rechnungs_id)
     berechne(rechnung)
-    pdf = mahnung_pdf(rechnung, date.today(), stammdaten=stammdaten_lesen(db))
+    pdf = mahnung_pdf(rechnung, date.today(), stammdaten=stammdaten_lesen(db), layout=layout_lesen(db))
     name = rechnung.rechnungs_nr or str(rechnung.rechnungs_id)
     return _pdf_response(pdf, f"Mahnung_{name}.pdf")
 
@@ -1211,11 +1255,11 @@ def rechnung_senden(rechnungs_id: int, body: MailIn, db: Session = Depends(get_d
     berechne(rechnung)
     stamm = stammdaten_lesen(db)
     if body.art == "mahnung":
-        pdf = mahnung_pdf(rechnung, date.today(), stammdaten=stamm)
+        pdf = mahnung_pdf(rechnung, date.today(), stammdaten=stamm, layout=layout_lesen(db))
         dateiname = f"Mahnung_{rechnung.rechnungs_nr}.pdf"
     else:
         original = db.get(Rechnung, rechnung.storno_zu_rechnung_id) if rechnung.storno_zu_rechnung_id else None
-        pdf = rechnung_pdf(rechnung, original, stammdaten=stamm)
+        pdf = rechnung_pdf(rechnung, original, stammdaten=stamm, layout=layout_lesen(db))
         dateiname = f"Rechnung_{rechnung.rechnungs_nr}.pdf"
     try:
         senden(email.strip(), body.art, rechnung.rechnungs_nr, pdf, dateiname)

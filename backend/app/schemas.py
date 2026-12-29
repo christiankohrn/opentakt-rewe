@@ -194,6 +194,10 @@ class StammdatenIn(BaseModel):
     layout_vorlage: str = "standard"
 
 
+class BriefpapierIn(BaseModel):
+    fusszeile_farbe: str
+
+
 class SmtpIn(BaseModel):
     host: str = ""
     port: int = Field(default=587, ge=1, le=65535)

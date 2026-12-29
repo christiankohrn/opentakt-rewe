@@ -60,7 +60,7 @@ function nummerText(rechnung: Rechnung): string {
 type Summen = { offen: string; zu_berechnen: string; ueberfaellig: { anzahl: number; summe: string } };
 const REITER = [["aktuell", "Aktuell"], ["alle", "Alle"], ["archiv", "Archiv"]] as const;
 // Engere Auswahl innerhalb von „Aktuell“. Serie steht nur da, wenn die Übersicht dorthin führt.
-const AUSWAHL = [["aktuell", "Alle aktuellen"], ["offen", "Offen"], ["ueberfaellig", "Überfällig"], ["entwuerfe", "Entwürfe"], ["serie", "Serie fällig"]] as const;
+const AUSWAHL = [["aktuell", "Letzte 3 Monate + offene"], ["offen", "Offen"], ["ueberfaellig", "Überfällig"], ["entwuerfe", "Entwürfe"], ["serie", "Serie fällig"]] as const;
 const LISTENARTEN = ["aktuell", "offen", "ueberfaellig", "entwuerfe", "serie", "alle", "archiv"] as const;
 type Listenart = (typeof LISTENARTEN)[number];
 type Seite = { zeilen: Rechnung[]; gesamt: number; sichtbar_summe: string; sichtbar_offen: string };

@@ -1069,3 +1069,11 @@ details.ki-austausch pre { max-height: 18rem; overflow-y: auto; }
   }
   table.pos td.pos-entfernen-zelle::before { content: none; }
 }
+
+.briefpapier-karte { display: flex; flex-wrap: wrap; gap: 1.2rem; align-items: flex-start; }
+.briefpapier-karte img,
+.briefpapier-leer { width: 150px; aspect-ratio: 210 / 297; border: 1px solid var(--line); background: #fff; }
+.briefpapier-leer { display: grid; place-items: center; margin: 0; background: none; border-style: dashed; }
+.briefpapier-felder { display: grid; gap: 0.9rem; justify-items: start; }
+.briefpapier-knoepfe { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+.briefpapier-felder input[type="color"] { width: 4rem; height: 2.4rem; padding: 0.2rem; }

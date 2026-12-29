@@ -279,15 +279,19 @@ def test_format_euro_gruppiert_tausender():
     assert format_euro(Decimal("-325.5")) == "-325,50 €"
 
 
-def test_liste_aktuell_laesst_bezahlt_und_archiv_weg(session):
-    def anlegen(**werte):
-        rechnung = Rechnung(datum=date(2026, 11, 1), **werte)
+def test_liste_aktuell_zeigt_drei_monate_und_aeltere_offene(session):
+    grenze = add_months(date.today(), -3)
+    alt = grenze - timedelta(days=1)
+
+    def anlegen(datum=alt, **werte):
+        rechnung = Rechnung(datum=datum, **werte)
         session.add(rechnung)
         return rechnung
 
     entwurf = anlegen(name1="Alpha", brutto=Decimal("10"))
     offen = anlegen(name1="Alpha", rechnungs_nr="26.1", brutto=Decimal("20"), bezahlt=Decimal("5"))
     bezahlt = anlegen(name1="Alpha", rechnungs_nr="26.2", brutto=Decimal("30"), bezahlt=Decimal("30"))
+    neu_bezahlt = anlegen(name1="Beta", datum=grenze, rechnungs_nr="26.5", brutto=Decimal("30"), bezahlt=Decimal("30"))
     archiv = anlegen(name1="Alpha", rechnungs_nr="26.3", brutto=Decimal("40"), archiv=True)
     fremd = anlegen(name1="Beta", rechnungs_nr="26.4", brutto=Decimal("7"))
     session.flush()
@@ -300,7 +304,7 @@ def test_liste_aktuell_laesst_bezahlt_und_archiv_weg(session):
     def ids(ansicht, name="", position=""):
         return {row.rechnungs_id for row in session.scalars(rechnungen_filtern(ansicht, name, position, None))}
 
-    assert ids("aktuell") == {entwurf.rechnungs_id, offen.rechnungs_id, fremd.rechnungs_id}
+    assert ids("aktuell") == {entwurf.rechnungs_id, offen.rechnungs_id, fremd.rechnungs_id, neu_bezahlt.rechnungs_id}
     assert bezahlt.rechnungs_id in ids("alle") and archiv.rechnungs_id in ids("alle")
     assert ids("archiv") == {archiv.rechnungs_id}
     assert fremd.rechnungs_id not in ids("alle", "alp")
@@ -418,7 +422,7 @@ def test_uebersicht_braucht_anmeldung():
 
 def test_sortierung_entwurf_dann_nummer_und_seite(session):
     def anlegen(**werte):
-        rechnung = Rechnung(datum=date(2026, 11, 1), **werte)
+        rechnung = Rechnung(datum=date.today() - timedelta(days=200), **werte)
         session.add(rechnung)
         return rechnung
 

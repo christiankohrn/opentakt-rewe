@@ -3,6 +3,7 @@ import { ApiFehler, api } from "./api";
 import { fragen } from "./dialog";
 import { useUrlWahl } from "./nav";
 import { BenutzerSeite, type Benutzer } from "./Benutzer";
+import { BriefpapierKarte } from "./Briefpapier";
 import { TokenEinstellungen } from "./Tokens";
 import { IconAchtung, IconHaken, IconHerunterladen, IconInfo } from "./icons";
 import type { Kategorie } from "./konten";
@@ -895,12 +896,13 @@ export function EinstellungenSeite({ onFehler, istAdmin, aktuell }: { onFehler: 
                   </label>
                   <label>Layout-Vorlage
                     <select value={stammdaten.layout_vorlage} onChange={(event) => setStammdaten({ ...stammdaten, layout_vorlage: event.target.value })}>
-                      <option value="standard">Standard (Schwarz-Weiß, ohne Briefpapier)</option>
+                      <option value="standard">Standard</option>
                     </select>
                   </label>
                 </div>
               </div>
             </section>
+            <BriefpapierKarte onFehler={onFehler} />
           </div>
         </form>
       )}
