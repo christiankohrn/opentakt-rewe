@@ -254,6 +254,7 @@ WantedBy=timers.target
 EOF
 install -m 644 "$APP/deploy/buchhaltung-update.service" /etc/systemd/system/buchhaltung-update.service
 install -m 644 "$APP/deploy/buchhaltung-update.path" /etc/systemd/system/buchhaltung-update.path
+install -D -m 644 "$APP/deploy/buchhaltung-beenden.conf" /etc/systemd/system/buchhaltung.service.d/beenden.conf
 systemctl daemon-reload
 systemctl enable --now buchhaltung.service
 systemctl enable --now buchhaltung-serie.timer

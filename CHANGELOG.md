@@ -4,6 +4,7 @@ Format angelehnt an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Ve
 
 ## [Unreleased]
 
+- Der Dienst startet nach einem Update zügig neu, auch wenn ein KI-Programm über MCP verbunden ist. Bisher wartete er bis zu 90 Sekunden auf dessen offene Verbindung, jetzt höchstens 10
 - Eigenes Briefpapier: Unter Einstellungen → Stammdaten lassen sich ein Hintergrund (PDF, JPG oder PNG in A4) und die Farbe der Fußzeile hinterlegen. Beides erscheint auf Rechnungen und Mahnungen an Kunden, liegt in der Datenbank und damit im Backup. Steuerberater und DATEV bekommen weiter die kleine Fassung ohne Bild und Farbe
 - Rechnungs-PDF: Lange Freitexte laufen auf der nächsten Seite weiter, statt unten hinauszuragen. Leerzeilen im Freitext bleiben erhalten. Folgeseiten an Kunden haben einen kurzen Kopf und damit mehr Platz
 - „Aktuell“ in der Rechnungsliste zeigt alle Rechnungen der letzten 3 Monate, dazu ältere offene und alle Entwürfe

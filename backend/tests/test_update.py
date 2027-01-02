@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
@@ -306,3 +307,22 @@ def test_unterstuetzt_mit_server_layout(tmp_path, monkeypatch):
     unterstuetzt, grund = akt.update_unterstuetzt(settings)
     assert unterstuetzt is False
     assert "Server" in (grund or "")
+
+
+def test_dienst_wartet_beim_beenden_begrenzt(monkeypatch):
+    """Offene MCP-Verbindungen dürfen den Neustart nicht aufhalten. uvicorn muss die Vorgabe aus der Unit lesen."""
+    from uvicorn.main import main
+
+    deploy = Path(__file__).resolve().parents[2] / "deploy"
+    werte = dict(
+        zeile.split("=", 1)
+        for zeile in (deploy / "buchhaltung-beenden.conf").read_text(encoding="utf-8").splitlines()
+        if "=" in zeile and not zeile.startswith("#")
+    )
+    name, frist = werte["Environment"].split("=")
+    monkeypatch.setenv(name, frist)
+    kontext = main.make_context("uvicorn", ["app.main:app"], **main.context_settings)
+    assert kontext.params["timeout_graceful_shutdown"] == int(frist)
+    assert int(frist) < int(werte["TimeoutStopSec"])
+    for skript in ("update.sh", "setup-server.sh"):
+        assert "buchhaltung.service.d/beenden.conf" in (deploy / skript).read_text(encoding="utf-8")

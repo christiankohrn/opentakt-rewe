@@ -123,6 +123,7 @@ print("META_MSG=" + shlex.quote(str(d.get("message") or "")))
 install_update_units() {
   install -m 644 "$APP/deploy/buchhaltung-update.service" /etc/systemd/system/buchhaltung-update.service
   install -m 644 "$APP/deploy/buchhaltung-update.path" /etc/systemd/system/buchhaltung-update.path
+  install -D -m 644 "$APP/deploy/buchhaltung-beenden.conf" /etc/systemd/system/buchhaltung.service.d/beenden.conf
   systemctl daemon-reload
   systemctl enable --now buchhaltung-update.path
 }
